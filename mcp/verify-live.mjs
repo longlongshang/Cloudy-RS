@@ -236,6 +236,19 @@ try {
     await until(state, s => !s.song_recognition, "song recognition dialog did not close");
     console.log("Song recognition dialog verified");
   }
+  // 一起听: signed out, its commands say what they need, and nothing
+  // reaches NetEase. A room needs two real accounts, tried by hand.
+  {
+    const listed = session.app.actions.map(x => x.name);
+    for (const name of ["together_open", "together_create", "together_join", "together_leave"]) {
+      assert.ok(listed.includes(name), name + " is not listed");
+    }
+    await assert.rejects(app("together_create"), /signed-in/, "together_create ran signed out");
+    await assert.rejects(app("together_join", { args: { link: "https://st.music.163.com/listen-together/share/?roomId=a&inviterId=1" } }), /signed-in/, "together_join ran signed out");
+    await assert.rejects(app("together_leave"), /not in a 一起听 room/, "together_leave ran outside a room");
+    assert.equal((await state()).together, undefined, "a signed-out Cloudy showed a room");
+    console.log("一起听 commands verified signed out");
+  }
   // An album's 下载, and a batch's 下载 asking first how many of the songs
   // are on the disk (#86); cancelling the dialog keeps the choice. Nothing
   // is downloaded here.
@@ -267,8 +280,15 @@ try {
   await until(state, s => inWindow("mini")(s) && inWindow("main", false)(s), "mini window did not replace the main window");
   const mini = await tool("ui_inspect", { window: "mini", limit: 80 });
   assert.ok(mini.nodes.length > 0);
+  // Its gear opens its panel, a window of its own beside it (2026-12-01).
+  const miniGear = r => r.nodes.find(n => n.label === "迷你窗口设置" && n.role === "button");
+  const withGear = await until(() => tool("ui_inspect", { window: "mini", query: "迷你窗口设置", limit: 20 }), miniGear, "mini window has no gear");
+  await input("click", { window: "mini", element: miniGear(withGear).id });
+  await until(state, inWindow("mini-panel"), "mini window panel did not open");
+  const panel = await tool("ui_inspect", { window: "mini-panel", query: "固定在桌面", limit: 40 });
+  assert.ok(panel.nodes.some(n => n.label === "固定在桌面"), "mini window panel has no 固定在桌面");
   await app("close_mini");
-  await until(state, s => inWindow("main")(s) && !inWindow("mini")(s), "main window did not return from Mini mode");
+  await until(state, s => inWindow("main")(s) && !inWindow("mini")(s) && !inWindow("mini-panel")(s), "main window did not return from Mini mode");
   console.log("Mini and desktop lyrics windows verified");
 
   // Out of sight: hidden to the tray, then minimized, the window still

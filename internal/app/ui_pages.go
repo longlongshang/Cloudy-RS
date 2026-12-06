@@ -60,23 +60,32 @@ func (a *app) homePage(c *ui.Context) {
 			return
 		}
 		a.homeDeck(c, now)
-
-		if len(a.recPlaylists) > 0 {
-			a.section(c, "今日为你推荐")
-			a.recommendedGrid(c)
-		}
-		a.radarSection(c)
-
-		a.section(c, "官方榜单")
-		official := a.charts[:min(4, len(a.charts))]
-		cols := min(4, max(2, a.columns(c, 260)))
-		ui.Grid(c).Columns(cols).Gap(20).Children(func() {
-			for i := range official {
-				a.chartCard(c.Key(official[i].ID), &official[i])
+		// The sections, in the order the listener chose, those hidden
+		// left out (#228).
+		for _, id := range a.settings.homeOrder() {
+			if !a.settings.homeOn(id) {
+				continue
 			}
-		})
-
-		a.recommendedPlaylists(c)
+			switch id {
+			case "daily":
+				if len(a.recPlaylists) > 0 {
+					a.recommendedGrid(c)
+				}
+			case "radar":
+				a.radarSection(c)
+			case "charts":
+				a.section(c, "官方榜单")
+				official := a.charts[:min(4, len(a.charts))]
+				cols := min(4, max(2, a.columns(c, 260)))
+				ui.Grid(c.Key("home-charts")).Columns(cols).Gap(20).Children(func() {
+					for i := range official {
+						a.chartCard(c.Key(official[i].ID), &official[i])
+					}
+				})
+			case "playlists":
+				a.recommendedPlaylists(c)
+			}
+		}
 	})
 }
 
@@ -329,7 +338,14 @@ func (a *app) playlistHeader(c *ui.Context, pl *netease.Playlist) {
 				buttons, fit := a.headRow(c, a.pageWidth(c), tight)
 				a.loadedIn(buttons, 2)
 				buttons.Children(func() {
-					if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
+					// Left midway, it goes on from there (#145).
+					if i, at, ok := a.resumeAt(pl); ok {
+						b := pillButton(c.Key("play"), iconPlay, "继续播放", p.accent, p.onAccent).
+							Tooltip("从「" + pl.Tracks[i].Name + "」继续")
+						if b.Clicked() {
+							a.resumeList(pl, i, at)
+						}
+					} else if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
 						a.playList(pl.Tracks, false)
 					}
 					if a.wordPill(c.Key("shuffle"), iconShuffle, "随机播放", !tight).Clicked() {
@@ -428,6 +444,9 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 	// the songs, under the same header (ui_album_grid.go).
 	grid := a.albumGridShown() && len(groups) > 1
 	a.listOpened(c, items, grid)
+	// Songs gone since the frame before leave where they were (track_leave.go).
+	leaving := a.trackRowsLeaving(c, tracks, items, grid)
+	a.tracksLeaving = len(leaving) > 0
 	cols, lines := 1, 0
 	if grid {
 		cols = a.columns(c, 156)
@@ -466,6 +485,8 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 	// The columns of a song's row, the at-th, which its card shows too as it
 	// is dragged.
 	ordering := own != nil && a.ordering(own.ID)
+	// What can be done with a song, in its row as it is looked at (#245).
+	actsFit := !batch && !ordering && rowActsFit(a.pageWidth(c))
 	cells := func(c *ui.Context, row ui.Element, tr *netease.Track, at int, hovered bool) {
 		playing := cur != nil && cur.ID == tr.ID
 		selected := batch && a.batch.selected[tr.ID]
@@ -523,6 +544,9 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 				}
 			})
 		})
+		if actsFit {
+			a.rowActs(c, row, tr, pid, hovered || a.rowActsHeld(tr))
+		}
 		if wide {
 			// As quiet as the artists under the title, a column of the
 			// list rather than a word floating in it; brighter as the row
@@ -605,7 +629,8 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 			row.Cursor(ui.CursorGrab)
 		}
 		// Its menu open, the row keeps its hover, as on macOS.
-		held := hovered || a.menuHeld(row)
+		held := hovered || a.menuHeld(row) || a.rowActsHeld(tr)
+		a.trackRowBuilt(tr, held)
 		bg := ui.Transparent
 		switch {
 		case selected:
@@ -649,7 +674,7 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 		if row.Clicked() {
 			switch {
 			case batch:
-				a.toggleBatch(tr.ID)
+				a.clickBatch(tracks, i, row.ClickModifiers())
 			case tr.Playable() && a.route.page == pageSearch:
 				// A song searched for joins what plays, after the one
 				// playing, rather than the results replacing the queue.
@@ -679,12 +704,36 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 	}
 	// The header stays as the rows under it switch between the songs and
 	// the grid, those coming sliding in from the side of their button.
-	list := ui.List(c.Key(a.route), &a.trackList, rows, func(i int) {
+	// A song leaving shows as it was, among the rows (list_leave.go).
+	for _, l := range leaving {
+		g := l.item.(trackGhost)
+		l.draw = func(c *ui.Context) {
+			bg := ui.Transparent
+			if g.held {
+				bg = p.hover
+			}
+			row := ui.Row(c).Height(songRowH).PaddingX(12).Gap(14).Radius(14).AlignItems(ui.Center).Background(bg)
+			row.Children(func() { cells(c, row, &g.track, g.at, g.held) })
+		}
+	}
+	if k := a.trackList.Key; k != nil && len(leaving) > 0 {
+		a.trackList.Key = func(n int) any { return leaveKeyOf(leaving, n, k) }
+	}
+	now := c.Now()
+	list := ui.List(c.Key(a.route), &a.trackList, rows+len(leaving), func(n int) {
+		i, gone := leaveRow(leaving, n)
+		if gone != nil {
+			a.leaveGhost(c, leaving, gone, 0)
+			return
+		}
 		if i == 0 {
 			rowAt(0)
 			return
 		}
 		view := ui.Column(c.Key(listView{grid, a.plView.album}))
+		if y := a.leaveShift(leaving, i, 0, now); y > 0 {
+			view.Translate(0, y)
+		}
 		a.slideIn(c, view, grid)
 		view.Children(func() {
 			if !grid {

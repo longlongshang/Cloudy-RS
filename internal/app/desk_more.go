@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"math"
 	"runtime"
 	"strconv"
@@ -36,9 +37,11 @@ type deskMore struct {
 	h, sat   float32
 	val      float32
 	dragging bool // a color being dragged, saved as it is let go
-	names    []string
-	at       mygo.Point // where placeDeskMore put it
-	list     ui.ScrollState
+	// opacityDrag is the opacity being dragged, saved as it is let go.
+	opacityDrag bool
+	names       []string
+	at          mygo.Point // where placeDeskMore put it
+	list        ui.ScrollState
 	// query is the font search; seen what the list was scrolled for.
 	query, seen string
 	// hex and rgb are the color's fields, as typed while one has the
@@ -309,6 +312,11 @@ func (a *app) deskMoreView(c *ui.Context) {
 					rule()
 					a.deskToggle(c, "words", "逐字高亮", "唱到哪个字亮到哪个字", &s.DeskWords, false, lamp)
 					rule()
+					a.deskToggleDo(c, "swap", "换句动画", "新的一句从下方浮上，上一句向上淡出", !s.DeskStill, lamp, func(on bool) {
+						s.DeskStill = !on
+						a.deskMoreSet(false)
+					})
+					rule()
 					a.deskToggle(c, "hide", "停止播放时隐藏", "继续播放时自动出现", &s.DeskHideStopped, false, lamp)
 					if runtime.GOOS == "windows" {
 						// The same switch as the settings' 全屏时也显示: off, a
@@ -316,6 +324,25 @@ func (a *app) deskMoreView(c *ui.Context) {
 						rule()
 						a.deskToggle(c, "over-fullscreen", "全屏时也显示", "关闭时，全屏游戏或视频会自动隐藏歌词", &s.DeskOverFullscreen, false, lamp)
 					}
+				})
+				a.deskGroup(c, "窗口", func(rule func()) {
+					a.deskToggleDo(c, "down", "固定在桌面", "放在其他窗口下面，不挡住正在用的软件", s.DeskDown, lamp, func(on bool) {
+						s.DeskDown = on
+						a.deskMoreSet(false)
+						a.applyDeskLyrics()
+					})
+					rule()
+					a.deskToggleDo(c, "no-unlock", "锁定后隐藏解锁按钮", "防止误点，可从托盘菜单或快捷键解锁", s.DeskNoUnlock, lamp, func(on bool) {
+						s.DeskNoUnlock = on
+						a.deskMoreSet(false)
+					})
+				})
+				a.deskGroup(c, "排版", func(rule func()) {
+					if !s.DeskVertical {
+						a.deskAlignPicks(c, lamp)
+						rule()
+					}
+					a.deskOpacitySlider(c, lamp)
 				})
 				a.deskGroup(c, "样式", func(func()) { a.deskStylePicks(c, lamp) })
 				a.deskGroup(c, "配色", func(func()) { a.deskSwatches(c, lamp) })
@@ -404,5 +431,81 @@ func (a *app) deskSwitch(c *ui.Context, on bool, lamp ui.Color) {
 		ui.Box(c.Key("knob")).Size(18, 18).Radius(999).Absolute().Left(1).Top(1).Background(white).
 			Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.35)).PassThrough().
 			AnimatePose(ui.Pose{X: x}, ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.22}})
+	})
+}
+
+// deskToggleDo is a row of a group with a switch, on, that does set with
+// what it is turned to.
+func (a *app) deskToggleDo(c *ui.Context, key, label, note string, on bool, lamp ui.Color, set func(bool)) {
+	v := on
+	a.deskToggle(c, key, label, note, &v, false, lamp)
+	if v != on {
+		set(v)
+	}
+}
+
+// deskAlignPicks are where lying lines line up, a capsule each (#173).
+func (a *app) deskAlignPicks(c *ui.Context, lamp ui.Color) {
+	s := &a.settings
+	deskChoiceRows(c, "aligns", len(deskAligns), func(i int) {
+		d := deskAligns[i]
+		chosen := s.DeskAlign == d.id
+		a.deskChoice(c, "align-"+d.label, d.label, chosen, func(e ui.Element) {
+			if chosen {
+				e.Background(lamp.Alpha(0.2))
+			} else {
+				e.Background(white.Alpha(0.06))
+			}
+		}, white.Alpha(0.92), func() {
+			s.DeskAlign = d.id
+			a.deskMoreSet(false)
+		})
+	})
+}
+
+// deskOpacitySlider sets how opaque the lyrics are, from deskOpacityMin to
+// whole, by 5 %: a track lit in lamp up to its knob, the value beside its
+// name (#173). Saved once let go, not at every step of a drag.
+func (a *app) deskOpacitySlider(c *ui.Context, lamp ui.Color) {
+	s, m := &a.settings, &a.desk.more
+	v := a.deskOpacity()
+	ui.Column(c.Key("opacity")).Gap(8).Padding(10, 10, 12, 10).Children(func() {
+		ui.Row(c.Key("head")).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "不透明度").FontSize(13).FontWeight(600).TextColor(white.Alpha(0.94)).Grow(1)
+			ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(float64(v)*100)))).FontSize(12).FontFeatures("tnum").TextColor(white.Alpha(0.6))
+		})
+		bar := ui.Box(c.Key("track")).Height(20).Cursor(ui.CursorPointer).Label("歌词不透明度")
+		if bar.Pressed() {
+			x, _, _ := bar.PointerPosition()
+			if w := bar.LayoutBounds().W; w > 0 {
+				k := clamp01(x / w)
+				o := deskOpacityMin + (1-deskOpacityMin)*float64(k)
+				o = math.Round(o*20) / 20
+				if o >= 1 {
+					o = 0
+				}
+				if o != s.DeskOpacity {
+					s.DeskOpacity = o
+					if a.deskWin != nil {
+						a.deskWin.Invalidate()
+					}
+				}
+			}
+			m.opacityDrag = true
+		} else if m.opacityDrag {
+			m.opacityDrag = false
+			a.changed()
+		}
+		k := (v - deskOpacityMin) / (1 - deskOpacityMin)
+		bar.Draw(func(p *ui.Painter, r ui.Rect) {
+			track := ui.Rect{X: r.X, Y: r.Y + r.H/2 - 3, W: r.W, H: 6}
+			p.Fill(track, white.Alpha(0.12), 3)
+			p.Fill(ui.Rect{X: track.X, Y: track.Y, W: track.W * k, H: track.H}, lamp, 3)
+			x := r.X + k*r.W
+			x = max(r.X+9, min(x, r.X+r.W-9))
+			knob := ui.Rect{X: x - 9, Y: r.Y + r.H/2 - 9, W: 18, H: 18}
+			p.Shadow(knob, 9, 0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.35))
+			p.Fill(knob, white, 9)
+		})
 	})
 }

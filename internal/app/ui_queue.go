@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -23,6 +24,8 @@ type queueLook struct {
 // they were not shown, for them to open at the song playing.
 func (a *app) queueRows(c *ui.Context, list *ui.ListState, at *int, look queueLook, rowH, coverSize float32) {
 	pl := a.pl
+	a.queueRowsBuilt = true
+	a.takeOutOfQueue(c.Now(), rowH, look, coverSize)
 	order, cur := pl.PlayOrder()
 	// Opened, it shows the track playing at its top; after, it follows it
 	// as little as keeps it in view.
@@ -39,6 +42,32 @@ func (a *app) queueRows(c *ui.Context, list *ui.ListState, at *int, look queueLo
 	list.Key = func(row int) any { return queue[order[row]].ID }
 	// Dragged, the rows move in the play order; the song playing plays on.
 	list.Reorder = func(rows []int, to int) { pl.Reorder(rows, to) }
+	// Taken out, a song's row leaves where it was as those after it close
+	// up (list_leave.go): the rows of the list are the songs and those.
+	leaving := a.leavingRows(c, "queue")
+	if len(leaving) > 0 {
+		list.Key = func(row int) any { return leaveKeyOf(leaving, row, func(r int) any { return queue[order[r]].ID }) }
+		list.Reorder = func(rows []int, to int) {
+			var songs []int
+			for _, row := range rows {
+				if r, l := leaveRow(leaving, row); l == nil {
+					songs = append(songs, r)
+				}
+			}
+			at, _ := leaveRow(leaving, to)
+			if at < 0 {
+				at, _ = leaveRow(leaving, to+1)
+			}
+			pl.Reorder(songs, max(at, 0))
+		}
+	}
+	now := c.Now()
+	// Taken out as the queue is built next: the player changes the order
+	// in place, which the rows after it read still as this one is.
+	remove := func(r int) {
+		a.queueTakeOut = append(a.queueTakeOut, queue[order[r]])
+		a.redraw()
+	}
 	if len(order) > 0 {
 		ui.Row(c.Key("queue-head")).Height(36).PaddingX(10).Gap(6).AlignItems(ui.Center).Children(func() {
 			left := len(order) - max(cur, 0) - 1
@@ -69,15 +98,23 @@ func (a *app) queueRows(c *ui.Context, list *ui.ListState, at *int, look queueLo
 		})
 		a.queueAddDrawer(c, look)
 	}
-	ui.List(c.Key("queue"), list, len(order), func(r int) {
+	ui.List(c.Key("queue"), list, len(order)+len(leaving), func(n int) {
+		r, gone := leaveRow(leaving, n)
+		if gone != nil {
+			a.leaveGhost(c, leaving, gone, 2)
+			return
+		}
 		i := order[r]
 		tr := &queue[i]
 		playing := r == cur
 		row := ui.ButtonBase(c.Key(tr.ID)).Height(rowH).PaddingX(10).Gap(14).Radius(14).AlignItems(ui.Center).FocusRing(false).Label(tr.Name)
+		if y := a.leaveShift(leaving, r, 2, now); y > 0 {
+			row.Translate(0, y)
+		}
 		a.contextMenu(row, look.dark, func() [][]menuAction {
 			acts := a.songActions(tr, 0)
 			if !playing {
-				acts = append([][]menuAction{{{label: "从待播清单移除", icon: iconX, do: func() { pl.RemoveAt(r) }}}}, acts...)
+				acts = append([][]menuAction{{{label: "从待播清单移除", icon: iconX, do: func() { remove(r) }}}}, acts...)
 			}
 			return acts
 		}, a.songHead(tr))
@@ -89,7 +126,9 @@ func (a *app) queueRows(c *ui.Context, list *ui.ListState, at *int, look queueLo
 			bg = look.hover
 		}
 		row.Background(row.AnimateColor("bg", bg, motionHover))
-		if !tr.Playable() {
+		// In a room, what cannot be shared is skipped there (#185).
+		apart := a.inTogether() && !shareable(tr)
+		if !tr.Playable() || apart {
 			row.Opacity(0.4)
 		}
 		row.Children(func() {
@@ -101,12 +140,15 @@ func (a *app) queueRows(c *ui.Context, list *ui.ListState, at *int, look queueLo
 				}
 				a.artistLinks(c, tr, look.artist, look.text).FontSize(12.5).SingleLine()
 			})
+			if apart {
+				ui.Text(c.Key("apart"), "不能共享").FontSize(10.5).Padding(2, 8).Radius(999).Background(look.hover).TextColor(look.time).Shrink(0)
+			}
 			ui.Text(c, clock(tr.Length())).FontSize(12).FontFeatures("tnum").TextColor(look.time)
 			// 播放中的歌曲不可移除，但仍保留操作区，让各行时长对齐。
 			reveal(ui.Box(c.Key("remove-reveal")).Size(26, 26).Shrink(0), row.Hovered()).Children(func() {
 				if !playing {
 					if iconButton(c.Key("remove"), iconX, 12, look.artist, "从待播清单移除").Size(26, 26).Clicked() {
-						pl.RemoveAt(r)
+						remove(r)
 					}
 				}
 			})
@@ -131,7 +173,7 @@ func (a *app) queueButton(c *ui.Context, color ui.Color, size float32) {
 	if q.open {
 		tint = a.pal.accent
 	}
-	b := iconButton(c.Key("queue-button"), iconQueue, size, tint, "播放列表")
+	b := iconButton(c.Key("queue-button"), crisp(iconQueue), size, tint, "播放列表").Size(size+18, size+18)
 	if b.Clicked() {
 		switch {
 		case q.open:
@@ -176,7 +218,9 @@ func (a *app) queueButton(c *ui.Context, color ui.Color, size float32) {
 				}, 52, 38)
 			})
 		})
-		if q.open && (shape.PressedOutside() || shape.OverlayShortcut(0, ui.KeyEscape)) {
+		// A press on a row's menu, over the pane, is not one outside it:
+		// the menu closes first, and the pane stays for what it chose.
+		if q.open && ((shape.PressedOutside() && !a.menu.open) || shape.OverlayShortcut(0, ui.KeyEscape)) {
 			q.open = false
 			a.growShut("queue")
 		}
@@ -303,4 +347,56 @@ func (a *app) queuePlaylist(id int64) {
 			a.addAllToQueue(pl.Tracks)
 		})
 	}()
+}
+
+// queueGhost draws the row of tr, a song just taken out of the queue, as
+// it was as it was taken out: under the pointer, its ✕ showing.
+func (a *app) queueGhost(c *ui.Context, tr *netease.Track, look queueLook, rowH, coverSize float32) {
+	ui.Row(c).Height(rowH).PaddingX(10).Gap(14).Radius(14).AlignItems(ui.Center).Background(look.hover).Children(func() {
+		a.cover(c, tr.Album.PicURL, 96, coverSize, 8)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Text(c, tr.Name).FontSize(14).FontWeight(600).SingleLine()
+			a.artistLinks(c, tr, look.artist, look.text).FontSize(12.5).SingleLine()
+		})
+		ui.Text(c, clock(tr.Length())).FontSize(12).FontFeatures("tnum").TextColor(look.time)
+		ui.Box(c).Size(26, 26).Shrink(0).Center().Children(func() { ui.Icon(c, iconX).Size(12, 12).TextColor(look.artist) })
+	})
+}
+
+// takeOutOfQueue takes the songs asked to be out of the queue, as its rows
+// are built, each row leaving where it was (list_leave.go).
+func (a *app) takeOutOfQueue(now time.Time, rowH float32, look queueLook, coverSize float32) {
+	pl := a.pl
+	for _, gone := range a.queueTakeOut {
+		order, _ := pl.PlayOrder()
+		q := pl.Queue()
+		at := slices.IndexFunc(order, func(i int) bool { return q[i].ID == gone.ID && q[i].ProgramID == gone.ProgramID })
+		if at < 0 || !pl.RemoveAt(at) {
+			continue
+		}
+		a.rowsLeave("queue", now, rowGone{index: at, h: rowH, key: gone.ID, draw: func(c *ui.Context) {
+			a.queueGhost(c, &gone, look, rowH, coverSize)
+		}})
+	}
+	a.queueTakeOut = a.queueTakeOut[:0]
+}
+
+// settleQueueTakeOut takes out, at the end of a frame that built no queue
+// rows, the songs still asked to go: the pane that asked closed, or went
+// at once with motion off, and no row is left to leave from.
+func (a *app) settleQueueTakeOut() {
+	built := a.queueRowsBuilt
+	a.queueRowsBuilt = false
+	if built || len(a.queueTakeOut) == 0 {
+		return
+	}
+	pl := a.pl
+	for _, gone := range a.queueTakeOut {
+		order, _ := pl.PlayOrder()
+		q := pl.Queue()
+		if at := slices.IndexFunc(order, func(i int) bool { return q[i].ID == gone.ID && q[i].ProgramID == gone.ProgramID }); at >= 0 {
+			pl.RemoveAt(at)
+		}
+	}
+	a.queueTakeOut = a.queueTakeOut[:0]
 }

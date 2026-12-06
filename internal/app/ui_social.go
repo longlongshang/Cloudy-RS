@@ -35,6 +35,49 @@ type pageSocial struct {
 	// stackOf is the page whose covers showed beside it, and in which frame.
 	stackOf    route
 	stackFrame uint64
+	// song is the song whose comments are out in place of the page's, from
+	// its row's button (#245); songOn, whether they are.
+	song   netease.Track
+	songOn bool
+}
+
+// drawerThread names the comments the drawer over the page holds: a
+// song's, or those of what the page is about.
+func (a *app) drawerThread() string {
+	if s := &a.more.social; s.songOn {
+		return s.song.Thread()
+	}
+	return a.pageThread()
+}
+
+// songCommentsOut reports whether the comments of the song id are out over
+// the page.
+func (a *app) songCommentsOut(id int64) bool {
+	s := &a.more.social
+	return a.pageCommentsOut() && s.songOn && s.song.ID == id
+}
+
+// toggleSongComments brings the comments of tr out over the page, beside
+// its songs, without playing it, or puts them away (#245).
+func (a *app) toggleSongComments(tr netease.Track) {
+	s := &a.more.social
+	if a.songCommentsOut(tr.ID) {
+		s.out = false
+		return
+	}
+	s.out, s.at, s.song, s.songOn = true, a.route, tr, true
+	a.loadDrawerComments()
+}
+
+// loadDrawerComments loads the comments the drawer holds, unless they are
+// those loaded, for the login signed in.
+func (a *app) loadDrawerComments() {
+	s := &a.more.social
+	thread := a.drawerThread()
+	if s.cs.thread != thread || s.gen != a.accountGen {
+		s.cs, s.gen = commentState{thread: thread}, a.accountGen
+		a.loadComments(&s.cs)
+	}
 }
 
 // pageThread names the comments of what the page shown is about, or "" if
@@ -52,25 +95,26 @@ func (a *app) pageThread() string {
 	return ""
 }
 
-// pageCommentsOut reports whether the comments of the page shown are out.
+// pageCommentsOut reports whether the drawer of comments is out over the
+// page shown: its own, or a song's of it.
 func (a *app) pageCommentsOut() bool {
-	return a.more.social.out && a.more.social.at == a.route && a.pageThread() != ""
+	return a.more.social.out && a.more.social.at == a.route && a.drawerThread() != ""
 }
 
-// togglePageComments brings the comments of the page shown out, or puts
-// them away.
+// ownCommentsOut reports whether the comments of the page shown are out,
+// not a song's.
+func (a *app) ownCommentsOut() bool { return a.pageCommentsOut() && !a.more.social.songOn }
+
+// togglePageComments brings the comments of the page shown out, in place
+// of a song's, or puts them away.
 func (a *app) togglePageComments() {
 	s := &a.more.social
-	if a.pageCommentsOut() {
+	if a.ownCommentsOut() {
 		s.out = false
 		return
 	}
-	s.out, s.at = true, a.route
-	thread := a.pageThread()
-	if s.cs.thread != thread || s.gen != a.accountGen {
-		s.cs, s.gen = commentState{thread: thread}, a.accountGen
-		a.loadComments(&s.cs)
-	}
+	s.out, s.at, s.songOn = true, a.route, false
+	a.loadDrawerComments()
 }
 
 // pageCommentCount is how many comments the page shown has: as many as
@@ -134,29 +178,48 @@ func playlistTight(w float32) bool {
 // wordPill is a pillButton that closes up round its icon, its words going,
 // where there is no room for them.
 func (a *app) wordPill(c *ui.Context, icon *ui.SVG, label string, words bool) ui.Element {
+	return a.countPill(c, icon, label, 0, words)
+}
+
+// countPill is a wordPill with how many things wait in what it opens (下载队列,
+// 上传列表) as a badge: after its words, or on the corner of its icon once
+// they go. A plain number after the words read as which queue it was.
+func (a *app) countPill(c *ui.Context, icon *ui.SVG, label string, n int, words bool) ui.Element {
 	p := a.pal
-	b := pillBase(c, p.hover.Over(p.bg), p.text).Gap(0).Label(label)
+	name := label
+	if n > 0 {
+		name = fmt.Sprintf("%s，%d 首", label, n)
+	}
+	b := pillBase(c, p.hover.Over(p.bg), p.text).Gap(0).Label(name)
 	k := b2f(words)
 	if a.motion == motionFull {
 		k = b.AnimateTo("words", k, npDrawerMove)
 	}
 	b.PaddingX(lerp(11, 18, k))
 	if !words {
-		b.Tooltip(label)
+		b.Tooltip(name)
 	}
 	b.Children(func() {
-		ui.Icon(c, icon).Size(14, 14)
+		ui.Box(c.Key("icon")).Size(14, 14).Shrink(0).Children(func() {
+			ui.Icon(c, icon).Size(14, 14)
+			if n > 0 && k < 0.5 {
+				countBadge(c.Key("corner"), n, p.accent, p.onAccent).Absolute().Top(-7).Left(9)
+			}
+		})
 		if k <= 0.01 {
 			return
 		}
 		// The words stay whole, cut off by the pill as it closes.
-		room := max(0, (wordPillText(label)+8)*k)
+		room := max(0, (wordPillText(label)+8+countBadgeWidth(n))*k)
 		row := ui.Row(c.Key("words")).Width(room).Height(20).Shrink(0).Clip().AlignItems(ui.Center).Opacity(easeRange(k, 0.2, 0.9))
 		if k < 0.99 {
 			row.Effect(sideEdgeFade{depth: 22 * clamp01((1-k)*5)})
 		}
 		row.Children(func() {
 			ui.Text(c, label).FontSize(14).FontWeight(600).SingleLine().Width(wordPillText(label)).Shrink(0).Margin(0, 0, 0, 8)
+			if n > 0 && k >= 0.5 {
+				countBadge(c.Key("after"), n, p.accent, p.onAccent).Margin(0, 0, 0, 6)
+			}
 		})
 	})
 	return b
@@ -289,6 +352,7 @@ func (a *app) pageDrawer(c *ui.Context, foreground float32) {
 		w: pageDrawerWidth(w - a.sideWidth(w)), top: topBar(c) + 4, bottom: playerBarHeight + 12 + s.lift,
 		still: a.motion == motionLite,
 		cs:    &s.cs, count: s.cs.total, roll: &s.head, close: func() { s.out = false },
+		about: a.drawerAbout(),
 	})
 	if out && !a.nowPlaying && !a.menu.open && !a.batch.on {
 		c.OnShortcut(0, ui.KeyEscape, func() { s.out = false })
@@ -345,7 +409,7 @@ func grouped(n int) string {
 
 // commentPill brings out the comments of the page, n of them.
 func (a *app) commentPill(c *ui.Context, n int, fit headFit) {
-	if a.socialPill(c, "comments", iconComment, "评论", a.pageCommentCount(n), "条评论", a.pal.text, a.pageCommentsOut(), fit).Clicked() {
+	if a.socialPill(c, "comments", iconComment, "评论", a.pageCommentCount(n), "条评论", a.pal.text, a.ownCommentsOut(), fit).Clicked() {
 		a.togglePageComments()
 	}
 }
@@ -440,4 +504,17 @@ func (a *app) refreshPodcastCounts(d *podcastData, id int64) {
 			d.podcast.SubCount, d.podcast.CommentCount, d.podcast.ShareCount = pod.SubCount, pod.CommentCount, pod.ShareCount
 		})
 	}()
+}
+
+// drawerAbout is the song the drawer's comments are of, under its title,
+// or "" for the page's own.
+func (a *app) drawerAbout() string {
+	s := &a.more.social
+	if !s.songOn {
+		return ""
+	}
+	if artists := s.song.ArtistNames(); artists != "" {
+		return s.song.Name + " · " + artists
+	}
+	return s.song.Name
 }

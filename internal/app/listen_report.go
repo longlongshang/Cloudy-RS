@@ -52,8 +52,7 @@ type weekReport struct {
 	// once the ledger reaches a month before it.
 	fresh      int
 	freshKnown bool
-	// partial says the week began before Cloudy kept every play: only the
-	// last play of each song shows.
+	// partial says the ledger cannot establish full coverage for the week.
 	partial bool
 }
 

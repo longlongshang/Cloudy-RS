@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -114,7 +115,11 @@ func TestUploadList(t *testing.T) {
 	}, 0)
 	a.up.queue.done, a.up.queue.size = 1<<19, 1<<20
 	tt.Frame()
-	if err := tt.Click("上传列表 2 · 50%"); err != nil {
+	// How far it has come in the words, how many wait on the badge.
+	if !tt.HasText("上传中 50%") || !tt.HasText("2") {
+		t.Fatalf("no progress or count: %v", tt.Texts())
+	}
+	if err := tt.Click("上传中 50%，2 首"); err != nil {
 		t.Fatalf("%v: %v", err, tt.Texts())
 	}
 	tt.Frame()
@@ -186,5 +191,114 @@ func TestUploadsOldQueueFile(t *testing.T) {
 	}
 	if _, err := os.Stat(a.uploadQueuePath()); err != nil {
 		t.Fatal("not kept for the account:", err)
+	}
+	t.Cleanup(func() { a.up.queue.stop() })
+}
+
+// A failed commit keeps both kinds of legacy jobs; recovery starts them only
+// once the destination is committed and the old file is retired.
+func TestUploadsLegacyMigrationRetriesFailedCommit(t *testing.T) {
+	a, legacy, unblock := blockedLegacyUploadMigration(t)
+	defer a.up.queue.stop()
+
+	a.restoreUploadQueue()
+	if a.up.queue.restored || a.up.queue.count() != 0 || len(a.up.queue.failed) != 0 {
+		t.Fatal("jobs were restored even though the account queue could not be written")
+	}
+	if contents, err := os.ReadFile(a.oldUploadQueuePath()); err != nil || !slices.Equal(contents, legacy) {
+		t.Fatalf("old jobs after failed commit: %s (%v)", contents, err)
+	}
+	a.queueUploads([]cloudUpload{{Path: "new-job.mp3"}}, 0)
+	if a.up.queue.count() != 0 {
+		t.Fatal("uploads started while migration was incomplete")
+	}
+
+	unblock()
+	a.restoreUploadQueue()
+	a.restoreUploadQueue()
+	kept, ok := readQueueFile[cloudUpload, cloudUpload](a.uploadQueuePath())
+	if !ok || len(kept.Queue) != 2 || len(kept.Failed) != 1 || kept.Failed[0].Reason != "waiting for retry" {
+		t.Fatalf("saved queue %+v, readable %v", kept, ok)
+	}
+	if a.up.queue.count() != 2 || upFailed(a)["failed"] != "waiting for retry" {
+		t.Fatalf("restored waiting %v, failed %v", upWaiting(a), upFailed(a))
+	}
+	if _, err := os.Stat(a.oldUploadQueuePath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy queue remains after commit: %v", err)
+	}
+}
+
+// If the app exits between committing and cleaning up, neither a repeat sign-in
+// nor another account can start a second copy of the legacy queue.
+func TestUploadsLegacyMigrationResumesAfterCommit(t *testing.T) {
+	a, legacy, unblock := blockedLegacyUploadMigration(t)
+	a.restoreUploadQueue()
+	unblock()
+	// Represent the last write of the interrupted process, with both files present.
+	if err := writeFileAtomic(a.uploadQueuePath(), legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	b := uploadTestApp(t)
+	b.settings.path = a.settings.path
+	b.up.user = 0
+	b.uploadsFor(&netease.Profile{UserID: 2})
+	if b.up.queue.count() != 0 || len(b.up.queue.failed) != 0 {
+		t.Fatal("another account took the committed legacy jobs")
+	}
+	b.uploadsFor(&netease.Profile{UserID: a.up.user})
+	defer b.up.queue.stop()
+	b.restoreUploadQueue()
+	if u, ok := upRunning(b); !ok || u.Title != "first" || len(upWaiting(b)) != 1 ||
+		upFailed(b)["failed"] != "waiting for retry" {
+		t.Fatalf("restored running %+v, waiting %v, failed %v", u, upWaiting(b), upFailed(b))
+	}
+	if _, err := os.Stat(a.oldUploadQueuePath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recovery left the old queue: %v", err)
+	}
+}
+
+// Malformed legacy data stays on disk while the modern account queue restores normally.
+func TestUploadsLegacyMigrationPreservesMalformedFile(t *testing.T) {
+	a := uploadTestApp(t)
+	defer a.up.queue.stop()
+	legacy := []byte(`{"queue":[`)
+	if err := os.WriteFile(a.oldUploadQueuePath(), legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saveQueueFile(a.uploadQueuePath(), []cloudUpload{{Path: "account.mp3"}}, []cloudUpload(nil))
+
+	a.restoreUploadQueue()
+	if u, ok := upRunning(a); !ok || u.Path != "account.mp3" {
+		t.Fatalf("did not resume the account's queue: %+v", u)
+	}
+	if contents, err := os.ReadFile(a.oldUploadQueuePath()); err != nil || !slices.Equal(contents, legacy) {
+		t.Fatalf("malformed file was changed: %s (%v)", contents, err)
+	}
+}
+
+func blockedLegacyUploadMigration(t *testing.T) (*app, []byte, func()) {
+	t.Helper()
+	a := uploadTestApp(t)
+	legacy := []byte(`{"queue":[{"path":"first.mp3","title":"first"},{"path":"second.flac","title":"second"}],"failed":[{"path":"failed.mp3","title":"failed","reason":"waiting for retry"}]}`)
+	if err := os.WriteFile(a.oldUploadQueuePath(), legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	part := a.uploadQueuePath() + ".part"
+	if err := os.Mkdir(part, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(part, "block")
+	if err := os.WriteFile(blocker, []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return a, legacy, func() {
+		t.Helper()
+		if err := os.Remove(blocker); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(part); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

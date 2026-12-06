@@ -10,7 +10,7 @@ import (
 
 const (
 	trayPopupWidth  = 288 // 240 DIP menu, with room for its transparent shadow
-	trayPopupHeight = 432
+	trayPopupHeight = 404
 	trayPopupMargin = 24
 	// trayPopupGap is between the icon and the card, not the window: the
 	// window's transparent margin reaches over it.
@@ -219,16 +219,9 @@ type trayCommand struct {
 	run      func()
 }
 
+// trayCommands are the menu's rows, in groups: the song playing and its
+// buttons go between the first and the rest (trayNowPlaying).
 func (a *app) trayCommands() [][]trayCommand {
-	tr := a.pl.Current()
-	playIcon, playLabel := iconPlay, "播放"
-	if a.pl.Playing() {
-		playIcon, playLabel = iconPause, "暂停"
-	}
-	heart, likeLabel := iconHeart, "喜欢"
-	if tr != nil && a.isLiked(tr) {
-		heart, likeLabel = iconHeartFill, "取消喜欢"
-	}
 	lockLabel, lockState := "锁定桌面歌词", ""
 	if a.settings.DeskLock {
 		lockLabel, lockState = "解锁桌面歌词", "已锁定"
@@ -246,12 +239,6 @@ func (a *app) trayCommands() [][]trayCommand {
 	}
 	return [][]trayCommand{
 		{{icon: iconHome, label: "打开Cloudy", run: a.showMain}},
-		{
-			{icon: playIcon, label: playLabel, disabled: tr == nil, run: a.pl.TogglePlay},
-			{icon: iconPrev, label: "上一首", disabled: tr == nil, run: a.pl.Prev},
-			{icon: iconNext, label: "下一首", disabled: tr == nil, run: a.pl.Next},
-			{icon: heart, label: likeLabel, disabled: tr == nil || heartless(tr), run: a.likeCurrent},
-		},
 		{
 			{icon: iconLyrics, label: "桌面歌词", status: lyricsState, run: a.toggleDeskLyrics},
 			{icon: iconLock, label: lockLabel, status: lockState, run: a.toggleDeskLock},
@@ -327,6 +314,10 @@ func (a *app) trayPopupView(c *ui.Context) {
 						if i > 0 {
 							ui.Box(c).Height(.5).Margin(4, 8).Background(popoverColors(p.dark).edge)
 						}
+						if i == 1 {
+							a.trayNowPlaying(c)
+							ui.Box(c).Height(.5).Margin(4, 8).Background(popoverColors(p.dark).edge)
+						}
 						for j, command := range group {
 							b := a.menuItem(c, command.icon, command.label, command.status).Disabled(command.disabled)
 							if i == 0 && j == 0 {
@@ -341,4 +332,81 @@ func (a *app) trayPopupView(c *ui.Context) {
 			})
 		})
 	})
+}
+
+// trayNowPlaying is the song playing, with its heart beside it, over
+// previous, play and next in a row, as a player's own (#212). Its buttons
+// leave the menu open, for one press after another; the rows under them
+// close it as they act.
+func (a *app) trayNowPlaying(c *ui.Context) {
+	p := a.pal
+	tr := a.pl.Current()
+	stay := func(fn func()) {
+		fn()
+		a.redraw()
+	}
+	ui.Column(c.Key("tray-now")).Padding(4, 8, 2, 8).Gap(4).Children(func() {
+		ui.Row(c.Key("tray-song")).Height(40).Gap(10).AlignItems(ui.Center).Children(func() {
+			name, artists := "未在播放", ""
+			if tr != nil {
+				name, artists = tr.Name, tr.ArtistNames()
+				a.cover(c, tr.Album.PicURL, 96, 32, 8).Shrink(0)
+			} else {
+				ui.Box(c).Size(32, 32).Radius(8).Shrink(0).Center().Background(p.hover).TextColor(p.faint).Children(func() {
+					ui.Icon(c, iconNote).Size(15, 15)
+				})
+			}
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, name).FontSize(13).FontWeight(600).SingleLine()
+				if artists != "" {
+					ui.Text(c, artists).FontSize(11.5).TextColor(p.muted).SingleLine()
+				}
+			})
+			if tr != nil && !heartless(tr) {
+				liked := a.isLiked(tr)
+				icon, label, ink := iconHeart, "喜欢", p.muted
+				if liked {
+					icon, label, ink = iconHeartFill, "取消喜欢", ui.Hex("#ff3b43")
+				}
+				heart := a.trayButton(c, "tray-like", icon, label, 16, ink, 32)
+				if heart.Clicked() {
+					stay(a.likeCurrent)
+				}
+			}
+		})
+		ui.Row(c.Key("tray-transport")).Height(44).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			none := tr == nil
+			if a.trayButton(c, "tray-prev", iconPrev, "上一首", 16, p.text, 36).Disabled(none).Clicked() {
+				stay(a.pl.Prev)
+			}
+			play := roundButton(c.Key("tray-play"), 18, p.text, "播放/暂停").Size(40, 40).Role(ui.RoleMenuItem).Disabled(none)
+			if play.Hovered() || play.FocusVisible() {
+				play.Background(p.press)
+			} else {
+				play.Background(p.hover)
+			}
+			play.Children(func() { playPause(c, play, a.pl.Playing(), 18) })
+			label := "播放"
+			if a.pl.Playing() {
+				label = "暂停"
+			}
+			play.Label(label)
+			if play.Clicked() {
+				stay(a.pl.TogglePlay)
+			}
+			if a.trayButton(c, "tray-next", iconNext, "下一首", 16, p.text, 36).Disabled(none).Clicked() {
+				stay(a.pl.Next)
+			}
+		})
+	})
+}
+
+// trayButton is a round button of the tray menu's player, size across, its
+// icon icon wide: a menu's item, for the keys that go through it.
+func (a *app) trayButton(c *ui.Context, key string, icon *ui.SVG, label string, iconSize float32, ink ui.Color, size float32) ui.Element {
+	b := iconButton(c.Key(key), icon, iconSize, ink, label).Size(size, size).Role(ui.RoleMenuItem).Tooltip(label)
+	if b.FocusVisible() {
+		b.Background(a.pal.press)
+	}
+	return b
 }

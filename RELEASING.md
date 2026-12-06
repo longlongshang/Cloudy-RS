@@ -65,10 +65,12 @@ Listeners choose 稳定版 or 预览版 in 设置 → 关于 → 更新 (Windows
 - **Versions**: `NEXT_VERSION` holds the release that previews lead to, such as 1.4.5 after 1.4.2: previews are `1.4.5-preview.N`, N from 1 and one above the last tag of them, and the versions between (1.4.3, 1.4.4) are for fixes, made on a branch off the release's tag with the fix cherry-picked from main, so that previews stay newer than it. The fix must be on main too: previews get it from there. Raise `NEXT_VERSION` in the same commit that bumps `version` to it (1.4.5, then 1.4.10): `preview.yml` refuses one that is not above the release.
 - **Release** what has been in previews, unchanged, for three to five days with no report of a crash or lost data, at the owner's yes.
 
-`preview.yml` publishes a preview once a day (about midnight in Beijing) when main changed the app since the last one (supporters on the thanks wall don't count), of the newest commit whose tests passed; the owner allowed that once for all. By hand:
+`preview.yml` publishes a preview of the newest commit of main whose tests passed, started by hand when the owner says so: it no longer goes out by itself each night (the owner stopped that at 1.4.5-preview.5). Its notes are the titles of the commits since the last one (supporters on the thanks wall don't count), after what `notes` asks to try; with `replace`, `notes` is the whole of them, in Markdown, for a preview whose notes the owner wants written out; `commit` builds one of main's commits whose tests passed in place of the newest, to leave out what was merged after it:
 
 ```bash
 gh workflow run preview.yml --repo nya-owo/cloudy -f notes="要大家试什么"
+gh workflow run preview.yml --repo nya-owo/cloudy -f replace=true -f notes="$(cat notes.md)"
+gh workflow run preview.yml --repo nya-owo/cloudy -f commit=4fea990c   # leave out what came after it on main
 ```
 
 A preview is the prerelease `preview-1.4.5-preview.N`, its notes the titles of the commits, without those that only add supporters to the thanks wall: they reach listeners with the next change of the app. Installed previews find it by the manifests in the prerelease tagged `preview`: never delete that one, nor the last few previews, which its manifests name and the next deltas are made from. A bad preview is replaced by the next, not withdrawn: revert on main, then start the workflow. Check what it offers:

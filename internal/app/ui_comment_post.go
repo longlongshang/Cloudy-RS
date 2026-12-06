@@ -129,6 +129,9 @@ func (a *app) sendComment(cs *commentState) {
 			}
 			cs.latest = append([]netease.Comment{*cm}, cs.latest...)
 			cs.total++
+			// It shows first of the latest, which come to it.
+			cs.showNewest(true)
+			cs.scrollNew.ScrollTo(0, 0, motionPage)
 		})
 	}()
 }
@@ -225,13 +228,17 @@ func (a *app) commentCountButton(c *ui.Context, tr *netease.Track, size float32,
 	}
 	wrap := ui.Box(c).Width(countSlot(size, true)).Height(size + 16).AlignItems(ui.Start)
 	wrap.Children(func() {
-		on := a.npComments
+		on := a.npCommentsOut()
 		tint := color
 		if on {
 			tint = white
 		}
 		if commentIcon(c, size, tint, n > 0).Clicked() {
-			a.npComments = !on
+			if on {
+				a.npComments = false
+			} else {
+				a.openNpComments()
+			}
 		}
 		if n > 0 {
 			notchCount(c.Key("comment-count"), commentBadge(n), size, tint)
@@ -279,7 +286,7 @@ func (a *app) barCommentButton(c *ui.Context, tr *netease.Track, size float32, c
 			button.Tooltip(fmt.Sprintf("%d 条评论", n))
 		}
 		if button.Clicked() {
-			a.npComments = true
+			a.openNpComments()
 			a.nowPlaying = true
 		}
 		if shown > 0 {

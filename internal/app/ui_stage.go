@@ -138,22 +138,39 @@ func (a *app) stage(c *ui.Context, tr *netease.Track, accent ui.Color) {
 	box.Children(func() {
 		defer a.stageQuiet(c, dim, f, w)
 		quietUnder(ui.Box(c.Key("sung")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough(), dim).Children(func() {
-			// The line before goes as the new one comes.
-			if cur > 0 {
-				gone := float32((pos - lines[cur].At).Seconds()) / 0.4
-				if gone < 1 {
-					a.stageLine(c, &lines[cur-1], pos, f, w, h, 1-easeOutCubic(gone), accent)
+			// 云阶 stacks a line in rows, tall: they keep above the foot,
+			// which is kept for whether a translation may show, not whether
+			// this line has one, for the rows not to jump from line to line
+			// (#118).
+			foot := float32(0)
+			if a.settings.StageStyle == "partita" {
+				foot = stageFootRoom(a.settings.LyricTrans || a.settings.LyricRoman)
+			}
+			lb := ui.Box(c.Key("lines")).Absolute().Top(0).Left(0).Right(0).Bottom(foot).PassThrough()
+			// The room the lines have, as laid out last: not the whole of
+			// Now Playing that w and h are, with the bar along its foot.
+			room := lb.LayoutBounds()
+			if room.W <= 0 || room.H <= 0 {
+				room = ui.Rect{W: w, H: h - foot}
+			}
+			lb.Children(func() {
+				// The line before goes as the new one comes.
+				if cur > 0 {
+					gone := float32((pos - lines[cur].At).Seconds()) / 0.4
+					if gone < 1 {
+						a.stageLine(c, &lines[cur-1], pos, f, w, h, room, 1-easeOutCubic(gone), accent)
+					}
 				}
-			}
-			switch {
-			case cur < 0:
-				a.interlude(c, pos, 0, lines[0].At)
-			case cur+1 < len(lines) && pos > lines[cur].End+time.Second && lines[cur+1].At-lines[cur].End > 4*time.Second:
-				// A long break before the next line.
-				a.interlude(c, pos, lines[cur].End, lines[cur+1].At)
-			default:
-				a.stageLine(c, &lines[cur], pos, f, w, h, 1, accent)
-			}
+				switch {
+				case cur < 0:
+					a.interlude(c, pos, 0, lines[0].At)
+				case cur+1 < len(lines) && pos > lines[cur].End+time.Second && lines[cur+1].At-lines[cur].End > 4*time.Second:
+					// A long break before the next line.
+					a.interlude(c, pos, lines[cur].End, lines[cur+1].At)
+				default:
+					a.stageLine(c, &lines[cur], pos, f, w, h, room, 1, accent)
+				}
+			})
 
 			// The translation, and the line coming next, along the foot.
 			ui.Column(c).Absolute().Left(0).Right(0).Bottom(24).AlignItems(ui.Center).Gap(8).PassThrough().Children(func() {
@@ -168,6 +185,17 @@ func (a *app) stage(c *ui.Context, tr *netease.Track, accent ui.Color) {
 			})
 		})
 	})
+}
+
+// stageFootRoom is the height along the stage's foot its lines keep clear
+// of: the foot's 24, the line coming next at 14, with the translation at 18
+// over it if one may show, and air above them.
+func stageFootRoom(trans bool) float32 {
+	room := float32(24 + 20 + 20)
+	if trans {
+		room += 26 + 8
+	}
+	return room
 }
 
 // stageNextFrame asks for the next frame of the stage as soon as it
@@ -205,11 +233,11 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 }
 
 // stageLine shows the words of l as they are at pos, the whole line at
-// opacity fade.
-func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, h, fade float32, accent ui.Color) {
+// opacity fade; room is where the lines show, for 云阶 to fit in.
+func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, h float32, room ui.Rect, fade float32, accent ui.Color) {
 	switch a.settings.StageStyle {
 	case "partita":
-		a.partitaLine(c, l, pos, f, h, fade, accent)
+		a.partitaLine(c, l, pos, f, h, room, fade, accent)
 		return
 	case "tilt":
 		tiltLine(c, l, pos, w, fade, accent, a.settings.StageSparks)

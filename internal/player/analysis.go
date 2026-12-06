@@ -276,23 +276,6 @@ func (an *analyzer) at(chunk int64) (Analysis, bool) {
 	return out, true
 }
 
-// lows fills dst with the low end of the chunks up to last, oldest first,
-// and returns how many of the latest were measured without a gap.
-func (an *analyzer) lows(last int64, dst []float32) int {
-	an.mu.RLock()
-	defer an.mu.RUnlock()
-	n := 0
-	for i := len(dst) - 1; i >= 0; i-- {
-		c := last - int64(len(dst)-1-i)
-		if c < 0 || an.slots[c%anSlots].chunk != c {
-			break
-		}
-		dst[i] = an.slots[c%anSlots].low
-		n++
-	}
-	return n
-}
-
 // Analysis returns the analysis of what plays now, if it was measured.
 func (p *Player) Analysis() (Analysis, bool) {
 	an, chunk := p.analyzerNow()
@@ -300,17 +283,6 @@ func (p *Player) Analysis() (Analysis, bool) {
 		return Analysis{}, false
 	}
 	return an.at(chunk)
-}
-
-// AnalysisLows fills dst with the low end of the chunks up to the one
-// playing, oldest first, and returns how many of the latest were measured,
-// and how many chunks there are a second.
-func (p *Player) AnalysisLows(dst []float32) (n int, perSecond float64) {
-	an, chunk := p.analyzerNow()
-	if an == nil {
-		return 0, 0
-	}
-	return an.lows(chunk, dst), float64(p.stream.SampleRate()) / fftSize
 }
 
 func (p *Player) analyzerNow() (*analyzer, int64) {

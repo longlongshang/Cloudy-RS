@@ -1,8 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -125,6 +129,12 @@ func (a *app) pickUploads() {
 
 // queueUploads adds songs to what goes up, those queued already once.
 func (a *app) queueUploads(items []cloudUpload, skipped int) {
+	if a.uploadQueuePath() != "" && !a.up.queue.restored {
+		a.restoreUploadQueue()
+		if !a.up.queue.restored {
+			return
+		}
+	}
 	added := 0
 	for _, u := range items {
 		u.Reason = ""
@@ -162,8 +172,9 @@ func (a *app) pumpUpload() {
 		return
 	}
 	meta := netease.CloudUploadMeta{Title: u.Title, Artist: u.Artist, Album: u.Album}
+	upload := uploadToCloud
 	q.run(u, a.post, a.postQuiet(a.uploadProgressShown), func(ctx context.Context, progress func(done, size int64)) func() {
-		_, err := uploadToCloud(ctx, u.Path, meta, progress)
+		_, err := upload(ctx, u.Path, meta, progress)
 		return func() { a.finishUpload(err) }
 	})
 	q.size = u.Size
@@ -253,6 +264,9 @@ func (a *app) oldUploadQueuePath() string {
 // quit, goes up once it opens again. The songs that failed are kept with
 // why, in their Reason.
 func (a *app) saveUploadQueue() {
+	if !a.up.queue.restored {
+		return
+	}
 	var failed []cloudUpload
 	for _, f := range a.up.queue.failed {
 		u := f.item
@@ -264,22 +278,22 @@ func (a *app) saveUploadQueue() {
 
 // restoreUploadQueue picks the queue of the account signed in up where the
 // app left it, once the listener's session is back: the drive is theirs. A
-// queue kept by an earlier version, for no account in particular, goes to
-// the first account that signs in.
+// queue kept by an earlier version goes to the first sign-in without its own queue.
 func (a *app) restoreUploadQueue() {
 	q := &a.up.queue
 	path := a.uploadQueuePath()
 	if q.restored || path == "" {
 		return
 	}
+	if err := migrateOldUploadQueue(a.oldUploadQueuePath(), path, a.up.user); err != nil {
+		a.toast = "旧上传列表迁移失败，已保留旧列表"
+		a.redraw()
+		return
+	}
 	q.restored = true
 	kept, ok := readQueueFile[cloudUpload, cloudUpload](path)
 	if !ok {
-		old := a.oldUploadQueuePath()
-		if kept, ok = readQueueFile[cloudUpload, cloudUpload](old); !ok {
-			return
-		}
-		os.Remove(old)
+		return
 	}
 	var failed []failedJob[cloudUpload]
 	for _, u := range kept.Failed {
@@ -292,8 +306,63 @@ func (a *app) restoreUploadQueue() {
 		a.toast = "继续上传上次没完成的歌曲"
 	}
 	a.pumpUpload()
-	a.saveUploadQueue()
 	a.redraw()
+}
+
+// migrateOldUploadQueue records which account claimed these legacy jobs before
+// writing them. A restart between committing and removing the old file can
+// then recognize the committed copy and finish for the same account.
+func migrateOldUploadQueue(old, path string, user int64) error {
+	data, err := os.ReadFile(old)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var legacy queueFile[cloudUpload, cloudUpload]
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		return nil // Keep unreadable legacy contents on disk.
+	}
+
+	ownerPath := old + ".owner"
+	fingerprint := fmt.Sprintf("%x ", sha256.Sum256(data))
+	claim := fingerprint + strconv.FormatInt(user, 10)
+	owner, err := os.ReadFile(ownerPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	claimed := strings.HasPrefix(string(owner), fingerprint)
+	if claimed && string(owner) != claim {
+		return nil
+	}
+
+	current, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if !claimed {
+			return nil // A queue already belongs to this account.
+		}
+		if !bytes.Equal(current, data) {
+			return errors.New("saved upload queue differs from the claimed legacy queue")
+		}
+	case errors.Is(err, os.ErrNotExist):
+		if !claimed {
+			if err := writeFileAtomic(ownerPath, []byte(claim), 0o600); err != nil {
+				return err
+			}
+		}
+		if err := writeFileAtomic(path, data, 0o600); err != nil {
+			return err
+		}
+	default:
+		return err
+	}
+	if err := os.Remove(old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	os.Remove(ownerPath)
+	return nil
 }
 
 // uploadsFor gives the queue to the account now signed in, prof, or to

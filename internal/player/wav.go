@@ -40,6 +40,20 @@ type wavFormat struct {
 	bigEndian, signed8 bool
 }
 
+// The largest rate and channel count a PCM file may say it has. A header
+// beyond them is broken: the audio output would size its buffers by it,
+// gigabytes for a rate of 0xffffffff, and crash the app (1.4.5 review).
+const (
+	maxPCMRate     = 768000
+	maxPCMChannels = 32
+)
+
+// pcmShapeOK reports whether a PCM header's channels and rate are ones
+// a real file has.
+func pcmShapeOK(channels, rate int) bool {
+	return channels > 0 && channels <= maxPCMChannels && rate > 0 && rate <= maxPCMRate
+}
+
 const (
 	wavPCM        = 1
 	wavFloat      = 3
@@ -101,7 +115,7 @@ func readWAVHeader(dl *download, off int64) (wavFormat, error) {
 			default:
 				return wavFormat{}, errors.New("wav: compressed or unknown samples")
 			}
-			if f.channels <= 0 || f.rate <= 0 || f.align != f.channels*f.bits/8 {
+			if !pcmShapeOK(f.channels, f.rate) || f.align != f.channels*f.bits/8 {
 				return wavFormat{}, errors.New("wav: unexpected format")
 			}
 			haveFmt = true

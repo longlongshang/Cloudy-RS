@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 )
@@ -108,10 +109,7 @@ func (a *app) syncAutomation() {
 			log.Printf("cloudy: AI control: %v", err)
 			return
 		}
-		// A socket left by a Cloudy that did not quit cleanly: the
-		// single-instance lock has it that none other listens there.
-		_ = os.Remove(path)
-		ln, err := net.Listen("unix", path)
+		ln, err := takeSocket(path)
 		if err != nil {
 			log.Printf("cloudy: AI control: %v", err)
 			return
@@ -125,6 +123,23 @@ func (a *app) syncAutomation() {
 		}
 		s.ln, s.conns = nil, nil
 	}
+}
+
+// errSocketTaken is another Cloudy listening on the socket already.
+var errSocketTaken = errors.New("another Cloudy listens on the socket")
+
+// takeSocket listens on path, unless another Cloudy listens there: a test
+// build ("Cloudy Test") runs beside the listener's own, the single-instance
+// lock being by name, and took its socket, which the MCP server could then
+// not reach. A socket left by a Cloudy that did not quit cleanly answers
+// nothing, and is taken over.
+func takeSocket(path string) (net.Listener, error) {
+	if c, err := net.DialTimeout("unix", path, 300*time.Millisecond); err == nil {
+		c.Close()
+		return nil, errSocketTaken
+	}
+	_ = os.Remove(path)
+	return net.Listen("unix", path)
 }
 
 // stopAutomation lets go of the socket as the app quits.

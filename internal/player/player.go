@@ -61,6 +61,11 @@ type Player struct {
 	// listener moves on from it or it plays to its end.
 	Listened func(t netease.Track, played time.Duration, ended bool)
 
+	// Leaving, if set, hears that the listener is about to choose something
+	// else to play (a queue, a song played now, a radio, a song of the
+	// queue) or to empty the queue: what plays still does, where it is.
+	Leaving func()
+
 	stretcher *stretch                // between the stream and what plays, for a speed
 	curSpeed  float64                 // the speed the track playing plays at
 	heardGen  int                     // the load whose listening was told, so it is told once
@@ -120,6 +125,7 @@ type Player struct {
 	pre        *preload      // the next track, loading as this one nears its end
 	watchDone  chan struct{} // closed to stop watching the track's end
 	endFade    int           // the load whose end fades, once
+	again      int           // one past the load to play once more as it ends (SetAgain), 0 for none
 	fadeInNext time.Duration // how long the next track loaded fades in
 	tail       *tail         // the track before, fading out under this one
 
@@ -265,6 +271,9 @@ func (p *Player) ended() {
 		p.sync()
 		return
 	}
+	if p.playAgain() {
+		return
+	}
 	if p.repeat == RepeatOne {
 		// Each time round is a listen of its own, told as it ends.
 		p.heardGen = 0
@@ -288,10 +297,24 @@ func (p *Player) ended() {
 
 // PlayQueue replaces the queue with tracks and plays the one at start.
 func (p *Player) PlayQueue(tracks []netease.Track, start int) {
+	p.PlayQueueAt(tracks, start, 0)
+}
+
+// PlayQueueAt is PlayQueue, the song at start played from a point in it:
+// where it was left.
+func (p *Player) PlayQueueAt(tracks []netease.Track, start int, from time.Duration) {
 	if len(tracks) > 0 {
-		p.choice++
+		p.choose()
 	}
-	p.playQueue(tracks, start, 0)
+	p.playQueue(tracks, start, max(from, 0))
+}
+
+// choose counts a choice of the listener's, once Leaving has heard of it.
+func (p *Player) choose() {
+	if p.Leaving != nil && p.track != nil {
+		p.Leaving()
+	}
+	p.choice++
 }
 
 func (p *Player) playQueue(tracks []netease.Track, start int, from time.Duration) {
@@ -358,7 +381,7 @@ func (p *Player) RadioFrom(name string, tracks []netease.Track, feed func(got fu
 // AttachRadio makes the queue the radio name's, which feed goes on with,
 // as after restoring a session that played it.
 func (p *Player) AttachRadio(name string, feed func(got func([]netease.Track))) {
-	p.choice++
+	p.choose()
 	p.endRadio()
 	p.radio, p.feed = name, feed
 	p.refill()
@@ -637,12 +660,16 @@ func (p *Player) Prev() {
 func (p *Player) Jump(i int) {
 	for k, v := range p.order {
 		if v == i {
-			p.choice++
+			p.choose()
 			p.load(k)
 			return
 		}
 	}
 }
+
+// yieldOutput gives the output device back once nothing plays, where Cloudy
+// has it to itself; tests count it.
+var yieldOutput = audio.Yield
 
 // TogglePlay pauses, fading out, or plays, fading in.
 func (p *Player) TogglePlay() {
@@ -668,6 +695,10 @@ func (p *Player) TogglePlay() {
 			p.post(func() {
 				if p.out == out && !p.playing {
 					out.Pause()
+					// Paused by the listener, a device had to itself
+					// (独占模式) goes back to the system at once, for other
+					// apps to play through (#300).
+					yieldOutput()
 					p.sync()
 				}
 			})
@@ -1285,23 +1316,25 @@ func (p *Player) Session() (Session, bool) {
 }
 
 // Restore picks up a session where it was left, paused, and loads its
-// track to play at once when asked.
-func (p *Player) Restore(s Session) {
+// track to play at once when asked. An invalid session leaves the player alone.
+func (p *Player) Restore(s Session) bool {
 	n := len(s.Queue)
 	if n == 0 || len(s.Order) != n || s.At < 0 || s.At >= n {
-		return
+		return false
 	}
 	seen := make([]bool, n)
 	for _, i := range s.Order {
 		if i < 0 || i >= n || seen[i] {
-			return
+			return false
 		}
 		seen[i] = true
 	}
+	p.endRadio()
 	p.queue, p.order = s.Queue, s.Order
 	p.shuffle, p.repeat = s.Shuffle, s.Repeat%3
 	p.normalizeMode()
 	p.loadSkipping(s.At, 0, false, time.Duration(s.Position)*time.Millisecond, 1)
+	return true
 }
 
 // finish keeps a broken stream from looking like a song played to its end.

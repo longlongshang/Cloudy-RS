@@ -170,6 +170,13 @@ func TestPlayerBarCompactActions(t *testing.T) {
 	if err := tt.Click("歌曲详情"); err != nil {
 		t.Fatal(err)
 	}
+	// With 再听一遍 the menu is taller than the window has room for: it
+	// scrolls to 添加到歌单, at its foot.
+	tt.Frame()
+	if r, ok := tt.Find("复制链接"); ok {
+		tt.Scroll(r.X+r.W/2, r.Y+r.H/2, 0, 600)
+		tt.Frame()
+	}
 	if err := chooseItem(tt, "添加到歌单", "新建歌单…"); err != nil {
 		t.Fatal(err)
 	}

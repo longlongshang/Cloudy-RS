@@ -1,14 +1,17 @@
 package player
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/iotest"
 )
 
 // dsdTone is a second of a 1 kHz tone at amplitude 0.5, as DSD64: what a
@@ -101,8 +104,11 @@ func dffFile(ch [][]bool) []byte {
 	binary.Write(&prop, be, uint16(2))
 	prop.WriteString("SLFTSRGT")
 	prop.WriteString("CMPR")
-	binary.Write(&prop, be, uint64(4))
+	binary.Write(&prop, be, uint64(7))
 	prop.WriteString("DSD ")
+	prop.WriteByte(2)
+	prop.WriteString("DS")
+	prop.WriteByte(0) // alignment byte, outside the property payload
 	var body bytes.Buffer
 	body.WriteString("DSD ")
 	body.WriteString("PROP")
@@ -219,6 +225,143 @@ func TestDSDDecodes(t *testing.T) {
 			}
 			if rest, _, _ := decodeTone(t, s); rest != 44100 {
 				t.Errorf("from half in, %d frames", rest)
+			}
+		})
+	}
+}
+
+// Chunk sizes must fit in the enclosing range before conversion or padding.
+func TestDSDChunkEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		start, limit int64
+		size         uint64
+		padded       bool
+		want         int64
+		invalid      bool
+	}{
+		{name: "exact", start: 12, limit: 16, size: 4, want: 16},
+		{name: "padded", start: 12, limit: 16, size: 3, padded: true, want: 16},
+		{name: "past parent", start: 12, limit: 16, size: 5, invalid: true},
+		{name: "missing padding", start: 12, limit: 15, size: 3, padded: true, invalid: true},
+		{name: "wide size", start: 12, limit: math.MaxInt64, size: math.MaxUint64, padded: true, invalid: true},
+		{name: "offset at limit", start: math.MaxInt64, limit: math.MaxInt64, size: 1, invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			end, err := dsdChunkEnd(tc.start, tc.limit, tc.size, tc.padded)
+			if tc.invalid {
+				if !errors.Is(err, errDSDChunkRange) {
+					t.Fatalf("got %v, want chunk range error", err)
+				}
+			} else if err != nil || end != tc.want {
+				t.Fatalf("got (%d, %v), want (%d, nil)", end, err, tc.want)
+			}
+		})
+	}
+}
+
+// The DSD layout must fit its block groups and the supported filter sizes.
+func TestDSDPCMFormat(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		header dsdHeader
+		dsf    bool
+		out    int
+		step   int
+		frames int64
+	}{
+		{name: "44.1 family", dsf: true, header: dsdHeader{rate: 2822400, channels: 2, length: 8192, block: 4096, samples: 1000}, out: 88200, step: 4, frames: 31},
+		{name: "48 family at rate ceiling", header: dsdHeader{rate: maxDSDRate, channels: 1, length: 64}, out: 96000, step: 64, frames: 1},
+		{name: "large DFF length", header: dsdHeader{rate: 2822400, channels: 1, length: math.MaxInt64 - 32}, out: 88200, step: 4, frames: (math.MaxInt64 - 32) / 4},
+		{name: "unaligned rate", header: dsdHeader{rate: 3072001, channels: 1, length: 8}},
+		{name: "rate over ceiling", header: dsdHeader{rate: maxDSDRate + 768000, channels: 1, length: 8}},
+		{name: "zero channels", header: dsdHeader{rate: 2822400, length: 8}},
+		{name: "partial DFF frame group", header: dsdHeader{rate: 2822400, channels: 2, length: 9}},
+		{name: "zero block", dsf: true, header: dsdHeader{rate: 2822400, channels: 1, length: 4096, samples: 64}},
+		{name: "oversize block", dsf: true, header: dsdHeader{rate: 2822400, channels: 1, length: maxDSFBlock + 1, block: maxDSFBlock + 1, samples: 64}},
+		{name: "partial DSF block group", dsf: true, header: dsdHeader{rate: 2822400, channels: 2, length: 4096, block: 4096, samples: 64}},
+		{name: "samples exceed capacity", dsf: true, header: dsdHeader{rate: 2822400, channels: 1, length: 4096, block: 4096, samples: 32769}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, step, frames, err := tc.header.pcmFormat(tc.dsf)
+			if tc.out == 0 {
+				if err == nil {
+					t.Fatal("expected invalid playback layout")
+				}
+			} else if err != nil || out != tc.out || step != tc.step || frames != tc.frames {
+				t.Fatalf("got (%d, %d, %d, %v), want (%d, %d, %d, nil)", out, step, frames, err, tc.out, tc.step, tc.frames)
+			}
+		})
+	}
+}
+
+// Small DSF and DSDIFF files decode identically and report a short file as an error.
+func TestDSDSmallFiles(t *testing.T) {
+	const samples = 2048
+	ch := [][]bool{make([]bool, samples), make([]bool, samples)}
+	for i := range ch[0] {
+		ch[0][i], ch[1][i] = i%3 != 0, i%5 == 0
+	}
+	dsf := dsfFile(ch)
+	f, err := openDSDStream(downloaded(dsf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	dff := dffFile(ch)
+	d, err := openDSDStream(downloaded(dff))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	left, right := make([]float32, 2*samples/32), make([]float32, 2*samples/32)
+	for _, pair := range []struct {
+		s   *dsdStream
+		buf []float32
+	}{{f, left}, {d, right}} {
+		if n, err := pair.s.Read(pair.buf); n != len(pair.buf) || err != nil {
+			t.Fatalf("read (%d, %v), want (%d, nil)", n, err, len(pair.buf))
+		}
+		if n, err := pair.s.Read(pair.buf); n != 0 || err != io.EOF {
+			t.Fatalf("read at end (%d, %v), want EOF", n, err)
+		}
+	}
+	// Compare after the 32-frame filter window has filled with file samples.
+	for i := 2 * 31; i < len(left); i++ {
+		if left[i] != right[i] {
+			t.Fatalf("sample %d differs between DSF and DSDIFF", i)
+		}
+	}
+	for name, data := range map[string][]byte{"DSF": dsf, "DSDIFF": dff} {
+		short := downloaded(data[:len(data)-1])
+		defer short.Close()
+		if _, err := openDSDStream(short); !errors.Is(err, errDSDChunkRange) {
+			t.Errorf("opening truncated %s returned %v", name, err)
+		}
+	}
+}
+
+// The decoder reports input errors instead of returning a normal end of stream.
+func TestDSDReadError(t *testing.T) {
+	ch := [][]bool{make([]bool, 320), make([]bool, 320)}
+	fault := errors.New("test read error")
+	for name, data := range map[string][]byte{"DSF": dsfFile(ch), "DSDIFF": dffFile(ch)} {
+		t.Run(name, func(t *testing.T) {
+			s, err := openDSDStream(downloaded(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			s.r = bufio.NewReader(bytes.NewReader(nil))
+			if n, err := s.Read(make([]float32, 2)); n != 0 || !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("read (%d, %v), want unexpected EOF", n, err)
+			}
+			if err := s.SetPosition(0); err != nil {
+				t.Fatal(err)
+			}
+			s.r = bufio.NewReader(iotest.ErrReader(fault))
+			if n, err := s.Read(make([]float32, 2)); n != 0 || !errors.Is(err, fault) {
+				t.Fatalf("read (%d, %v), want input error", n, err)
 			}
 		})
 	}

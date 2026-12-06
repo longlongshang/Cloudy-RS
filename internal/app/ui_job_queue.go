@@ -315,8 +315,31 @@ func (a *app) queueDialog(c *ui.Context, q *queueWindow, entries []queueEntry, w
 					})
 					return
 				}
-				ui.List(c.Key(spec.id+"-list"), &q.list, len(entries), func(i int) {
-					a.queueRow(c, q, &spec, entries[i], i)
+				// A song taken off the list, or done, leaves where it was,
+				// those after it closing up (list_leave.go).
+				list := "jobs:" + spec.id
+				keys := make([]any, len(entries))
+				for i, e := range entries {
+					keys[i] = e.key
+				}
+				leaving := a.keyedRowsLeaving(c, list, spec.id, keys, func(i int) any { return entries[i] }, 10)
+				for _, l := range leaving {
+					e := l.item.(queueEntry)
+					l.draw = func(c *ui.Context) { a.queueRow(c, q, &spec, e, -1) }
+				}
+				now := c.Now()
+				ui.List(c.Key(spec.id+"-list"), &q.list, len(entries)+len(leaving), func(n int) {
+					i, gone := leaveRow(leaving, n)
+					if gone != nil {
+						a.leaveGhost(c, leaving, gone, 0)
+						return
+					}
+					row := ui.Column(c.Key(entries[i].key))
+					if y := a.leaveShift(leaving, i, 0, now); y > 0 {
+						row.Translate(0, y)
+					}
+					row.Children(func() { a.queueRow(c, q, &spec, entries[i], i) })
+					a.keyedRowLaid(list, entries[i].key, row.LayoutBounds().H)
 				}).Grow(1).Padding(6)
 			})
 			chosen := q.chosen(entries)

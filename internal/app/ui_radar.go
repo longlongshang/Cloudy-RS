@@ -1,10 +1,8 @@
 package app
 
 import (
-	"fmt"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -124,40 +122,16 @@ func (a *app) radarSection(c *ui.Context) {
 		if len(radars) <= cols {
 			return
 		}
-		label := fmt.Sprintf("展开全部 %d", len(radars))
-		if open {
-			label = "收起"
-		}
-		b := ui.ButtonBase(c.Key("fold")).Height(28).PaddingX(12).Gap(6).Radius(999).AlignItems(ui.Center).FocusRing(false).
-			Role(ui.RoleDisclosure).Label(label)
-		b.Expanded(open)
-		bg := p.hover
-		if b.Hovered() {
-			bg = p.press
-		}
-		b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond}))
-		b.Children(func() {
-			ui.Text(c, label).FontSize(12.5).SingleLine()
-			turn := float32(0)
-			if open {
-				turn = 180
-			}
-			ui.Icon(c, iconDown).Size(12, 12).TextColor(p.muted).Rotate(b.AnimateTo("turn", turn, motionFast))
-		})
-		if b.Clicked() {
+		if a.foldButton(c, open, len(radars)) {
 			a.radar.open = !open
 		}
 	})
-	shown := radars
-	if !open {
-		shown = radars[:min(cols, len(radars))]
-	}
-	ui.Grid(c.Key("radars")).Columns(cols).GapX(20).GapY(28).Children(func() {
-		for _, r := range shown {
-			pl := a.radar.lists[r.id]
-			if a.coverCard(c.Key(r.id), r.name, pl.Cover(), 0, radarTitle(r, pl), func() { a.loadPlaylist(r.id, true) }) {
-				a.open(route{page: pagePlaylist, id: r.id})
-			}
+	grid := func(c *ui.Context) ui.Element { return ui.Grid(c).Columns(cols).GapX(20).GapY(28) }
+	a.foldGrid(c, "radars", open, len(radars), cols, 28, grid, func(c *ui.Context, i int) {
+		r := radars[i]
+		pl := a.radar.lists[r.id]
+		if a.coverCard(c.Key(r.id), r.name, pl.Cover(), 0, radarTitle(r, pl), func() { a.loadPlaylist(r.id, true) }) {
+			a.open(route{page: pagePlaylist, id: r.id})
 		}
 	})
 }

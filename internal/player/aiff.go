@@ -42,7 +42,12 @@ func readAIFFHeader(dl *download, off int64) (wavFormat, error) {
 			b := dl.peek(body, int(n))
 			f.channels = int(int16(be.Uint16(b[0:2])))
 			f.valid = int(int16(be.Uint16(b[6:8])))
-			f.rate = int(math.Round(extended80(b[8:18])))
+			// Checked as a float: a broken one may not fit an int.
+			rate := math.Round(extended80(b[8:18]))
+			if !(rate >= 1 && rate <= maxPCMRate) {
+				return wavFormat{}, errors.New("aiff: unexpected format")
+			}
+			f.rate = int(rate)
 			f.bits = (f.valid + 7) / 8 * 8
 			if kind == "AIFC" && len(b) >= 22 {
 				switch string(b[18:22]) {
@@ -57,7 +62,7 @@ func readAIFFHeader(dl *download, off int64) (wavFormat, error) {
 					return wavFormat{}, errors.New("aiff: compressed samples")
 				}
 			}
-			if f.channels <= 0 || f.rate <= 0 || f.bits < 8 || f.bits > 32 && !f.float {
+			if !pcmShapeOK(f.channels, f.rate) || f.bits < 8 || f.bits > 32 && !f.float {
 				return wavFormat{}, errors.New("aiff: unexpected format")
 			}
 			f.align = f.channels * f.bits / 8

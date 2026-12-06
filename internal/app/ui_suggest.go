@@ -15,6 +15,7 @@ const suggestDelay = 220 * time.Millisecond
 
 // suggestState is what a search may be after, as its query is typed.
 type suggestState struct {
+	gen     uint64 // changes even when the same query is typed again
 	query   string // what they are for
 	items   []suggestion
 	loading bool
@@ -39,17 +40,19 @@ func (a *app) suggest(q string) {
 	}
 	a.dismissSuggestions()
 	s.query, s.loading = q, true
+	gen, fetch := s.gen, searchSuggest
 	s.timer = time.AfterFunc(suggestDelay, func() {
-		res, err := searchSuggest(q)
-		a.post(func() {
-			// Typed on, or searched since.
-			if q != s.query {
-				return
-			}
-			s.timer, s.loading, s.failed = nil, false, err != nil
-			s.items = suggestionList(res)
-		})
+		res, err := fetch(q)
+		a.post(func() { s.receive(gen, res, err) })
 	})
+}
+
+func (s *suggestState) receive(gen uint64, res netease.Suggestions, err error) {
+	if gen != s.gen {
+		return
+	}
+	s.timer, s.loading, s.failed = nil, false, err != nil
+	s.items = suggestionList(res)
 }
 
 func (a *app) dismissSuggestions() {
@@ -57,11 +60,11 @@ func (a *app) dismissSuggestions() {
 	if s.timer != nil {
 		s.timer.Stop()
 	}
-	*s = suggestState{}
+	*s = suggestState{gen: s.gen + 1}
 }
 
 // suggestionList is the first ten suggestions, the kinds in the order
-// NetEase ranks them.
+// chosen for them.
 func suggestionList(res netease.Suggestions) []suggestion {
 	byKind := map[string][]suggestion{}
 	for _, t := range res.Songs {

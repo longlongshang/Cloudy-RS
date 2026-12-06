@@ -285,6 +285,7 @@ type rowOpens struct {
 	toggle    func()
 	hovered   bool     // whether the pointer is over it
 	lit       ui.Color // its light under the pointer
+	at        ui.Rect  // where it is in the window, for what it opens to grow out of
 }
 
 func (k *settingsKit) match(texts ...string) bool {
@@ -935,6 +936,9 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 		}
 		a.sleepRow(c, sleepRow)
 		a.podcastSpeedRow(c, k.row)
+		k.row("标出副歌", "在进度条上用浅色标出副歌，鼠标停在上面显示时间。网易云没有标的歌，按歌词里重复的段落推测", func() {
+			k.toggle("chorus-marks", "在进度条上标出副歌", &s.ChorusMarks, false, nil)
+		})
 	})
 	if a.captionsShown() {
 		k.group("播客字幕", func() { a.captionSettings(k) })
@@ -981,7 +985,7 @@ func (a *app) settingsThemeGroup(k *settingsKit) {
 		// One row for where the accent comes from: a color of ours, the
 		// desktop's, the cover's or one of the listener's own, a swatch
 		// each, the one chosen ringed.
-		k.row("主题色", "窗口和侧栏的底色、按钮与高亮都跟着它；也可以跟随 Windows 主题色、当前歌曲的封面，或自己调一个颜色", func() {
+		k.row("主题色", "窗口和侧栏的底色、按钮与高亮都跟着它；也可以"+onSystem("跟随", "主题色")+"、当前歌曲的封面，或自己调一个颜色", func() {
 			dark := c.Theme().Dark
 			base := paletteFor(c.Theme())
 			cover := s.AccentCover
@@ -1002,7 +1006,7 @@ func (a *app) settingsThemeGroup(k *settingsKit) {
 					if a.sysAccent != "" {
 						sys = accentFor(ui.Hex(a.sysAccent), dark)
 					}
-					if a.accentSwatch(c.Key("accent-system"), ink, "跟随 Windows 主题色", !cover && s.Accent == accentSystem, func(b ui.Element) {
+					if a.accentSwatch(c.Key("accent-system"), ink, onSystem("跟随", "主题色"), !cover && s.Accent == accentSystem, func(b ui.Element) {
 						b.Background(sys).Center().Children(func() { ui.Icon(c, iconMonitor).Size(11, 11).TextColor(white) })
 					}) {
 						s.Accent, s.AccentCover = accentSystem, false
@@ -1309,7 +1313,7 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 	})
 	k.group("启动", func() {
 		login := a.openAtLogin()
-		k.row("开机时启动", "登录 Windows 后自动打开 Cloudy", func() {
+		k.row("开机时启动", onSystem("登录", "后自动打开 Cloudy"), func() {
 			on := login
 			if settingSwitch(k.c.Key("open-at-login"), &on).Label("开机时启动").Changed() {
 				a.setOpenAtLogin(on)
@@ -1340,6 +1344,21 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 			}
 		})
 	})
+	// Only on macOS, the one with a notch player (#375): its greeting turns
+	// it on, and here it is turned off.
+	if a.notch != nil {
+		k.group("刘海播放器", func() {
+			k.row("显示刘海播放器", "像灵动岛一样，指针在屏幕顶部的刘海处停一下，展开迷你播放器", func() {
+				k.toggle("notch", "显示刘海播放器", &s.Notch, false, nil)
+			})
+			k.sub("播放时显示封面和波形", "显示在刘海两侧，可能遮挡刘海旁的菜单栏图标", s.Notch, func() {
+				k.toggle("notch-activity", "播放时显示封面和波形", &s.NotchActivity, false, nil)
+			})
+			k.sub("在没有刘海的屏幕上常驻", "关闭时，把指针推到屏幕顶部中央才会出现，不遮挡菜单栏", s.Notch, func() {
+				k.toggle("notch-virtual", "在没有刘海的屏幕上常驻", &s.NotchVirtual, false, nil)
+			})
+		})
+	}
 	k.group("任务栏与系统媒体", func() {
 		k.row("任务栏播放进度", "在任务栏图标上显示当前歌曲播放到哪里，暂停时显示为黄色", func() {
 			k.toggle("taskbar-progress", "任务栏播放进度", &s.TaskbarProgress, false, a.syncProgress)
@@ -1412,7 +1431,7 @@ func (a *app) settingsAboutPage(k *settingsKit) {
 	}
 	k.group("反馈", func() {
 		k.block("反馈 建议 问题 bug 私信 邮件", func() { a.feedbackCard(k.c, k.ink) })
-		k.row("诊断日志", "记录与网易云之间的请求和登录过程，不含 Cookie 原文。遇到登录失效时，把这个文件发给作者", func() {
+		k.row("诊断日志", "netease.log 记录与网易云之间的请求和登录过程，不含 Cookie 原文；crash.log 记录闪退时的错误。遇到登录失效或闪退时，把这两个文件发给作者", func() {
 			if k.button("diag-log", "在文件夹中显示", iconFolder, false, false).Clicked() {
 				if path := netease.DiagLogPath(); path != "" {
 					mygo.Shell.ShowItemInFolder(path)

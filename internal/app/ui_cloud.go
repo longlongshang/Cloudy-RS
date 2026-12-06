@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"time"
 
 	"netease-music-mygo/internal/netease"
 
@@ -55,8 +56,14 @@ func (a *app) loadCloud(again bool) {
 	}()
 }
 
-// cloudUsage says how much of the drive the songs take.
+// cloudUsage says how much of the drive the songs take: how many, how long
+// they play, and the room they take of the drive's.
 func cloudUsage(d *netease.CloudDrive) string {
+	var total time.Duration
+	for i := range d.Songs {
+		total += d.Songs[i].Length()
+	}
+	songs := fmt.Sprintf("%d 首 · %s", len(d.Songs), longTime(total))
 	gb := func(n int64) string {
 		if n < 1<<30 {
 			return fmt.Sprintf("%d MB", n>>20)
@@ -64,9 +71,9 @@ func cloudUsage(d *netease.CloudDrive) string {
 		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
 	}
 	if d.Max <= 0 {
-		return fmt.Sprintf("%d 首", len(d.Songs))
+		return songs
 	}
-	return fmt.Sprintf("%d 首 · 已用 %s / %s", len(d.Songs), gb(d.Used), gb(d.Max))
+	return fmt.Sprintf("%s · 已用 %s / %s", songs, gb(d.Used), gb(d.Max))
 }
 
 // cloudPage lists the songs the listener uploaded to their cloud drive,
@@ -87,40 +94,7 @@ func (a *app) cloudPage(c *ui.Context) {
 		return
 	}
 	tracks := s.drive.Songs
-	header := func(c *ui.Context) {
-		p := a.pal
-		a.heading(c, "我的音乐云盘", cloudUsage(s.drive))
-		ui.Row(c).Wrap().GapX(10).GapY(8).Margin(0, 0, 18, 0).Children(func() {
-			if len(tracks) > 0 {
-				if pillButton(c.Key("play"), iconPlay, "播放全部", p.accent, p.onAccent).Clicked() {
-					a.playList(tracks, false)
-				}
-				if pillButton(c.Key("shuffle"), iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Clicked() {
-					a.playList(tracks, true)
-				}
-			}
-			if pillButton(c.Key("upload"), iconUpload, "上传音乐", p.hover.Over(p.bg), p.text).Clicked() {
-				a.pickUploads()
-			}
-			queueLabel := "上传列表"
-			if n := a.uploadQueueCount(); n > 0 {
-				queueLabel = fmt.Sprintf("上传列表 %d", n)
-				if q := &a.up.queue; q.running != nil && q.size > 0 && q.done > 0 {
-					queueLabel += fmt.Sprintf(" · %d%%", q.done*100/q.size)
-				}
-			}
-			if pillButton(c.Key("uploads"), iconQueue, queueLabel, p.hover.Over(p.bg), p.text).Clicked() {
-				a.openUploadQueue()
-			}
-			label := "刷新"
-			if s.loading {
-				label = "正在刷新…"
-			}
-			if pillButton(c.Key("reload"), iconReload, label, p.hover.Over(p.bg), p.text).Clicked() {
-				a.loadCloud(true)
-			}
-		})
-	}
+	header := a.cloudHeader
 	if len(tracks) == 0 {
 		a.trackRows(c, nil, true, header, func(c *ui.Context) {
 			a.empty(c, "云盘里还没有歌曲，点「上传音乐」把电脑里的歌传上来")
@@ -128,4 +102,40 @@ func (a *app) cloudPage(c *ui.Context) {
 		return
 	}
 	a.toolRows(c, tracks, true, header)
+}
+
+// cloudHeader is the drive's page as a playlist is (listHeader): the cover
+// of its newest song, what it holds, and what plays or uploads.
+func (a *app) cloudHeader(c *ui.Context) {
+	s := &a.cloud
+	tracks := s.drive.Songs
+	covers := listCovers(tracks)
+	cover := ""
+	if len(covers) > 0 {
+		cover = covers[0]
+	}
+	a.listHeader(c, listHead{
+		kind: "云盘", title: "我的音乐云盘", meta: cloudUsage(s.drive),
+		cover: cover, covers: covers, tracks: tracks,
+		buttons: func(c *ui.Context, words bool) {
+			if a.wordPill(c.Key("upload"), iconUpload, "上传音乐", words).Clicked() {
+				a.pickUploads()
+			}
+			// How far the song going up has come stays in the words.
+			label := "上传列表"
+			if q := &a.up.queue; q.running != nil && q.size > 0 && q.done > 0 {
+				label = fmt.Sprintf("上传中 %d%%", q.done*100/q.size)
+			}
+			if a.countPill(c.Key("uploads"), iconQueue, label, a.uploadQueueCount(), words).Clicked() {
+				a.openUploadQueue()
+			}
+		},
+		more: func() [][]menuAction {
+			label := "刷新"
+			if s.loading {
+				label = "正在刷新…"
+			}
+			return [][]menuAction{{{label: label, icon: iconReload, do: func() { a.loadCloud(true) }}}}
+		},
+	})
 }

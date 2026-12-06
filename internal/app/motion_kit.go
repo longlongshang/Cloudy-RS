@@ -64,6 +64,35 @@ type growKeep struct {
 	ready  bool    // whether the open pane's body has been laid out, which it waits for
 	full   ui.Rect // where a panel the framework places was, open (growInside)
 	ghost  uint64  // the view that last built it going (growGhost)
+	// The height shown of a pane that eases its height (growSpec.easeH):
+	// from easeFrom to easeTo since easeAt.
+	easeFrom, easeTo float32
+	easeAt           time.Time
+}
+
+// growEase is how long a pane takes to its new height (growEasedH).
+const growEase = 320 * time.Millisecond
+
+// growEasedH is the height of the pane key as it shows: as tall as its
+// content was, easing there as that changes, as a picture leaving the
+// gallery takes its row with it, rather than at once. In Lite and with
+// motion off, at once.
+func (a *app) growEasedH(c *ui.Context, key string) float32 {
+	g := a.growKeep(key)
+	now := c.Now()
+	if a.motion != motionFull || g.easeTo <= 0 || !g.ready {
+		g.easeFrom, g.easeTo, g.easeAt = g.h, g.h, now
+		return g.h
+	}
+	t := clamp01(float32(now.Sub(g.easeAt)) / float32(growEase))
+	shown := lerp(g.easeFrom, g.easeTo, easeOutCubic(t))
+	if g.h != g.easeTo {
+		g.easeFrom, g.easeTo, g.easeAt, t = shown, g.h, now, 0
+	}
+	if t < 1 {
+		c.AnimationFrame()
+	}
+	return shown
 }
 
 func (a *app) growKeep(key string) *growKeep {
@@ -174,6 +203,9 @@ type growSpec struct {
 	guess      float32 // how tall it is before its content has been laid out
 	radius     float32
 	onDark     bool
+	// easeH eases the pane's height as its content's changes
+	// (growEasedH), for a pane with no height of its own.
+	easeH bool
 	// rest, if set, keeps the content at the bottom of the pane, in a
 	// body this tall, rather than at its top: a pane risen from its
 	// button, whose height eases as its content changes, then moves its
@@ -206,6 +238,9 @@ func (a *app) growPane(c *ui.Context, s growSpec, fill func(body ui.Element)) (s
 	full := s.full
 	if full.H <= 0 {
 		full.H = g.h
+		if s.easeH {
+			full.H = a.growEasedH(c, s.key)
+		}
 		if full.H <= 0 {
 			full.H = max(s.guess, 40)
 		}

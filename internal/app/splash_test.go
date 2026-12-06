@@ -84,3 +84,16 @@ func TestSplashTakesItsTime(t *testing.T) {
 		t.Fatal("the start never went")
 	}
 }
+
+// The icon stands in the middle of the window, which the veil covers, not
+// of the page beside the sidebar (#249).
+func TestSplashCentered(t *testing.T) {
+	r := ui.Rect{X: 0, Y: 0, W: 1200, H: 780}
+	x, y := splashCenter(r)
+	if x != 600 {
+		t.Errorf("the icon stands at x %v of 1200", x)
+	}
+	if y > 390 || y < 390-40 {
+		t.Errorf("the icon stands at y %v of 780", y)
+	}
+}

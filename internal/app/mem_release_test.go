@@ -203,6 +203,19 @@ func TestReleaseHiddenTrimsArt(t *testing.T) {
 	if !a.mem.pending || a.mem.worth != 0 {
 		t.Fatal("hiding asked for no release")
 	}
+	for i := range 24 {
+		a.art.add(fmt.Sprint("late", i), &artwork{size: 1 << 20, used: now.Add(time.Hour)})
+		if a.art.size > hiddenArtLimit {
+			t.Fatal("late covers grew past the tray budget")
+		}
+	}
+	a.art.setHidden(false)
+	for i := range 12 {
+		a.art.add(fmt.Sprint("visible", i), &artwork{size: 1 << 20, used: now.Add(2 * time.Hour)})
+	}
+	if a.art.size <= hiddenArtLimit || a.art.size > artLimit {
+		t.Fatalf("shown: covers %d MB", a.art.size>>20)
+	}
 }
 
 // Covers let go of used to stay in gone until the cache went over its

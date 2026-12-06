@@ -40,6 +40,13 @@ type Item struct {
 	// into its comment ("163 key"), which indexes before 1.4.1 did not:
 	// such a file is read once more (#84).
 	Keyed bool `json:"keyed,omitempty"`
+	// Grouped says the file was read for its album artist (Album.TagArtist),
+	// which indexes before 1.5.0 did not: such a file is read once more
+	// (#347).
+	Grouped bool `json:"grouped,omitempty"`
+	// ModTime is when the file was last changed as it was last read: changed
+	// since, as by another app writing its tags, it is read again.
+	ModTime time.Time `json:"modTime,omitempty"`
 }
 
 // Store is where the index of the saved songs is kept.

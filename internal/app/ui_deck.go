@@ -518,7 +518,6 @@ func (a *app) homeDeck(c *ui.Context, now time.Time) {
 		}
 	}
 
-	a.deckEditor(c)
 }
 
 // deckStrip is what shows on the strip of the page under the front one,

@@ -2,7 +2,7 @@
   "name": "Cloudy",
   "identifier": "io.github.nya-owo.cloud-nya",
   "slug": "cloudy",
-  "version": "1.4.2",
+  "version": "1.4.6",
   "out": "build",
   "fileAssociations": [
     { "ext": ["mp3"], "name": "MP3 音频", "mimeType": "audio/mpeg", "role": "Viewer" },

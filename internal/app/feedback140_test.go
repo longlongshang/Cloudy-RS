@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
 	"netease-music-mygo/internal/netease"
 )
 
@@ -77,12 +80,13 @@ func TestPlainDeskTranslationFollowsTheColor(t *testing.T) {
 	}
 }
 
-// Standing lyrics keep their whole capsule of tools on the screen, the
-// lock at its end with it.
+// Standing lyrics by the screen's right edge keep their whole capsule of
+// tools on it, the lock at its end with it: beside them, on their left.
 func TestStandingDeskKeepsItsWholeTools(t *testing.T) {
-	a := newTestApp()
-	k := a.deskKeep(true, deskVW)
-	if k.W < 220 {
-		t.Errorf("standing, %v of the window is kept: the tools are wider", k)
+	areas := []mygo.Rectangle{{Width: 1920, Height: 1040}}
+	body := ui.Rect{X: 100, W: 80, H: 300}
+	x, _, p, _ := deskFit(areas, 1920-180, 200, body, deskToolsThick, 230, true, deskToolsLeft)
+	if tools := float32(x) + body.X - deskToolsGap - deskToolsThick; p.side != deskToolsLeft || tools < 0 {
+		t.Errorf("standing by the right edge, tools %v at %v", p.side, tools)
 	}
 }

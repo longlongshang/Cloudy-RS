@@ -31,6 +31,8 @@ func TestDeleteOwnCommentKeepsTheApp(t *testing.T) {
 	own.User.ID, own.User.Nickname = 1, "我"
 	a.comments = commentState{track: 2, thread: "R_SO_4_2", loaded: true, total: 2,
 		hot: []netease.Comment{other}, latest: []netease.Comment{own, other}}
+	// Among the latest, chosen over the best (2026-12-01).
+	a.comments.newest = true
 	a.npComments = true
 	tt.Frame()
 	tt.Advance(time.Second)

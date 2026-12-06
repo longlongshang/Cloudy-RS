@@ -32,13 +32,23 @@ type deskState struct {
 	// toolsAt is the tools' capsule over unlocked lyrics, in the window,
 	// over whether the pointer is over the lyrics, which shows it; through
 	// that the window lets the pointer through, being away from both.
-	toolsAt  ui.Rect
-	moves    int // the listener's moves of the window, for deskSettleSoon
-	over     bool
-	through  bool
-	moreWin  *mygo.Window
-	moreShut time.Time
-	more     deskMore
+	toolsAt ui.Rect
+	// place is where the tools are (desk_edge.go); turnShift is how much
+	// lower than DeskY the window goes as the lyrics turn.
+	place     deskPlace
+	turnShift int
+	drag      deskDrag // the lyrics dragged by the pointer (deskDraggable)
+	moves     int      // the listener's moves of the window, for deskSettleSoon
+	over      bool
+	through   bool
+	moreWin   *mygo.Window
+	moreShut  time.Time
+	more      deskMore
+	swap      deskSwap // the lying line changing (desk_options.go)
+
+	// gpu is whether the lyrics paint on the GPU, as last painted, once
+	// gpuKnown: a line sliding fades as one there (deskFadeAsOne).
+	gpu, gpuKnown bool
 }
 
 // watchDesk follows, while the desktop lyrics are open, the pointer over
@@ -101,6 +111,14 @@ func (a *app) deskTick() {
 			a.applyDeskLyrics()
 		}
 	}
+	if !s.DeskDown && w.IsVisible() && a.deskFly.win == nil {
+		// Left on the taskbar, over it, as it comes over them (#360): the
+		// unlock button first, for the lyrics to go under it.
+		if u := a.desk.unlockWin; u != nil && u.IsVisible() {
+			keepOverTaskbar(u.NativeHandle())
+		}
+		keepOverTaskbar(w.NativeHandle())
+	}
 	if !w.IsVisible() || !s.DeskLock || a.deskFly.win != nil {
 		a.desk.near = false
 		a.showDeskUnlock(false)
@@ -119,7 +137,9 @@ func (a *app) deskTick() {
 		near = true // over the button, which may reach past the window
 	}
 	a.desk.near = near
-	a.showDeskUnlock(near)
+	// With no unlock button, a pointer over them in a game unlocks nothing
+	// (#255): the tray's menu, the shortcut or the settings do.
+	a.showDeskUnlock(near && !s.DeskNoUnlock)
 }
 
 // deskUnlockSize is how large the unlock button's window is: the button,
@@ -142,8 +162,11 @@ func (a *app) showDeskUnlock(on bool) {
 		return
 	}
 	b := a.deskWin.Bounds()
-	x := b.X + b.Width/2 - deskUnlockSize/2
-	y := b.Y + deskToolsRoom - 20 - deskUnlockSize/2
+	t := a.deskToolsNow()
+	x, y := b.X+int(t.X+t.W/2)-deskUnlockSize/2, b.Y+int(t.Y+t.H/2)-deskUnlockSize/2
+	if a.desk.vertical {
+		y = b.Y + int(t.Y) + 15 - deskUnlockSize/2 // by the first of them
+	}
 	if u == nil {
 		u = a.floatWindow(" 解锁桌面歌词", x, y, deskUnlockSize, deskUnlockSize, a.deskUnlockView, func() {
 			a.showDeskUnlock(false)
@@ -162,7 +185,10 @@ func (a *app) showDeskUnlock(on bool) {
 	// A flyout shows by its anchor: over the lyrics, and over them in
 	// front, both always on top.
 	u.SetPosition(x, y)
-	u.SetAlwaysOnTop(true)
+	// Kept on the desktop, the lyrics are under the other windows: the
+	// button with them, just over them, not over what covers them (#233).
+	u.SetAlwaysOnTop(!a.settings.DeskDown)
+	a.sinkDesk()
 	u.Invalidate()
 }
 

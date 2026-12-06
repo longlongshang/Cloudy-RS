@@ -227,6 +227,9 @@ type batchSelection struct {
 	downloads bool
 	order     bool // to change the playlist's order (ui_order_mode.go)
 	selected  map[int64]bool
+	// anchor is the song last clicked without Shift: a Shift-click chooses
+	// the songs from it to the one clicked, as in Explorer.
+	anchor int64
 }
 
 // startBatch enters selection in the playlist itself: no dialog, just the
@@ -313,6 +316,39 @@ func (a *app) toggleBatch(id int64) {
 		delete(a.batch.selected, id)
 	} else {
 		a.batch.selected[id] = true
+	}
+	a.batch.anchor = id
+	a.redraw()
+}
+
+// clickBatch is a click on the at-th of tracks while they are chosen: with
+// Shift, every song from the anchor to it takes the anchor's state, chosen
+// or not; otherwise the song alone turns, and becomes the anchor.
+func (a *app) clickBatch(tracks []netease.Track, at int, mods ui.Modifiers) {
+	if !a.batch.on || at < 0 || at >= len(tracks) {
+		return
+	}
+	from := -1
+	if mods&ui.Shift != 0 && a.batch.anchor != 0 {
+		for i := range tracks {
+			if tracks[i].ID == a.batch.anchor {
+				from = i
+				break
+			}
+		}
+	}
+	if from < 0 {
+		a.toggleBatch(tracks[at].ID)
+		return
+	}
+	lo, hi := min(from, at), max(from, at)
+	choose := a.batch.selected[a.batch.anchor]
+	for i := lo; i <= hi; i++ {
+		if choose {
+			a.batch.selected[tracks[i].ID] = true
+		} else {
+			delete(a.batch.selected, tracks[i].ID)
+		}
 	}
 	a.redraw()
 }

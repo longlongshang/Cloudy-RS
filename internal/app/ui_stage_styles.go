@@ -189,17 +189,83 @@ func partitaRows(l *lyrics.Line, h float32) []partitaRow {
 	return rows
 }
 
+// partitaShapes lays out the words of a row on 云阶 at size f: where each
+// rests, turned and scaled, and how wide each is.
+func partitaShapes(c *ui.Context, words []lyrics.Word, row partitaRow, f float32) ([]wordShape, []float32) {
+	shapes := make([]wordShape, len(words))
+	widths := make([]float32, len(words))
+	seed := float64(words[0].Start/time.Millisecond) / 1000
+	for i, w := range words {
+		widths[i], _ = c.MeasureText(0, ui.Span{Text: w.Text, Size: f, Weight: 800})
+		ws := seed + float64(i)*7.13
+		shapes[i] = wordShape{
+			x:      (lineRandom(ws, 1) - 0.5) * 12,
+			y:      (lineRandom(ws, 2) - 0.5) * 12,
+			rotate: (lineRandom(ws, 3) - 0.5) * 6,
+			scale:  row.scale,
+			drift:  (lineRandom(ws, 8) - 0.5) * 20,
+		}
+	}
+	spaceWords(shapes, widths, f*0.1)
+	shapes[len(shapes)-1].margin = 0
+	return shapes, widths
+}
+
+// partitaFit is the size of the words of l's rows: f if their stack fits
+// in room, else smaller till it does, for a long line in many rows ran down
+// over the translation under it, and a long row off the sides (#118).
+//
+// Down, a row takes its line of words, padded 3 about, and as much again
+// as its words swell when sung (pad, in partitaLine), 10 more under it for
+// its guide, which reaches 6 further. Across, it takes its words and the
+// room between them (spaceWords), half of each end word's swell, its
+// guide past its end, and its turn off the middle.
+func partitaFit(c *ui.Context, l *lyrics.Line, rows []partitaRow, f float32, room ui.Rect) float32 {
+	if len(rows) == 0 || f <= 0 {
+		return f
+	}
+	_, line := c.MeasureText(0, ui.Span{Text: "云", Size: f, Weight: 800})
+	var down, downFixed float32
+	for _, r := range rows {
+		down += line + f*max(0, r.scale*1.4-1)
+		downFixed += 6 + 10
+	}
+	// The guide under the last row, the line's swell as it goes, the words'
+	// own lift and turn, and air.
+	downFixed += 6 + 56
+	k := float32(1)
+	if need := down + downFixed; need > room.H && down > 0 {
+		k = min(k, (room.H-downFixed)/down)
+	}
+	for _, r := range rows {
+		words := l.Words[r.from:r.to]
+		shapes, widths := partitaShapes(c, words, r, f)
+		var across float32
+		for i := range words {
+			across += widths[i] + shapes[i].margin
+		}
+		swell := r.scale*1.4 - 1
+		across += (widths[0] + widths[len(widths)-1]) * max(0, swell) / 2
+		fixed := 16 + 2*(abs32(r.x)+36) + 48
+		if need := across + fixed; need > room.W && across > 0 {
+			k = min(k, (room.W-fixed)/across)
+		}
+	}
+	return max(12, f*k)
+}
+
 // partitaLine shows l on 云阶 as it is at pos: its rows stacked in the
 // middle, each sliding in from the side of its guide as its first word is
 // due, the words in it springing in as classic's do. The whole line is at
 // opacity fade, swelling a little as it goes.
-func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h, fade float32, accent ui.Color) {
+func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h float32, room ui.Rect, fade float32, accent ui.Color) {
 	const lookahead = 80 * time.Millisecond
 	rows := partitaRows(l, h)
 	if wordsLength(l.Words) > 40 {
 		f *= 0.8
 	}
 	f *= 0.8
+	f = partitaFit(c, l, rows, f, room)
 	grow := 1 + 0.05*(1-fade)
 	ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().
 		Opacity(fade).Scale(grow, grow).PassThrough().Children(func() {
@@ -226,22 +292,7 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h
 				color, alpha = accent, 1
 			}
 
-			shapes := make([]wordShape, len(words))
-			widths := make([]float32, len(words))
-			seed := float64(words[0].Start/time.Millisecond) / 1000
-			for i, w := range words {
-				widths[i], _ = c.MeasureText(0, ui.Span{Text: w.Text, Size: f, Weight: 800})
-				ws := seed + float64(i)*7.13
-				shapes[i] = wordShape{
-					x:      (lineRandom(ws, 1) - 0.5) * 12,
-					y:      (lineRandom(ws, 2) - 0.5) * 12,
-					rotate: (lineRandom(ws, 3) - 0.5) * 6,
-					scale:  row.scale,
-					drift:  (lineRandom(ws, 8) - 0.5) * 20,
-				}
-			}
-			spaceWords(shapes, widths, f*0.1)
-			shapes[len(shapes)-1].margin = 0
+			shapes, _ := partitaShapes(c, words, row, f)
 			shapes[len(shapes)-1].last = ri == len(rows)-1
 
 			pad := f * (row.scale*1.4 - 1) / 2

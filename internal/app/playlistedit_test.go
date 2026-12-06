@@ -74,6 +74,76 @@ func TestAddSongToPlaylist(t *testing.T) {
 	}
 }
 
+// Two of the listener's playlists of one name are two rows of the menu,
+// each of its own playlist: they had one key, lit up together under the
+// pointer, and a click went to neither (#365).
+func TestAddSongToSameNamePlaylists(t *testing.T) {
+	for _, second := range []bool{false, true} {
+		calls := make(chan int64, 2)
+		addToPlaylist = func(pid int64, songs ...int64) error { calls <- pid; return nil }
+
+		a := editTestApp()
+		a.mine = append(a.mine, netease.Playlist{ID: 12, Name: "睡前"})
+		a.mineCollapsed = true // the sidebar names them too: only the menu's here
+		tt := ui.NewTester(a.view, 1200, 800)
+		tt.Frame()
+		if err := tt.RightClick("宝船"); err != nil {
+			t.Fatal(err)
+		}
+		if err := chooseItem(tt, "添加到歌单"); err != nil {
+			t.Fatalf("%v; the view shows %q", err, tt.Texts())
+		}
+		settle(tt)
+		r, ok := tt.Find("睡前")
+		if !ok {
+			t.Fatalf("no 睡前 in %q", tt.Texts())
+		}
+		want := int64(11)
+		y := r.Y + r.H/2
+		if second {
+			// The next row: rows are 38 high, a gap of 1 between them.
+			want, y = 12, y+39
+		}
+		tt.ClickAt(r.X+r.W/2, y)
+		tt.Frame()
+		select {
+		case got := <-calls:
+			if got != want {
+				t.Errorf("second %v: added to playlist %d, want %d", second, got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Errorf("second %v: the click added the song to no playlist", second)
+		}
+		if len(calls) > 0 {
+			t.Errorf("second %v: one click added the song twice", second)
+		}
+	}
+	addToPlaylist = netease.AddToPlaylist
+}
+
+// Rows of one label in any menu are rows of their own.
+func TestMenuRowsOfOneLabel(t *testing.T) {
+	var chose []int
+	a := editTestApp()
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	b, _ := tt.Find("宝船")
+	a.openMenu(b.X, b.Y, 0, false, [][]menuAction{{
+		{label: "同名", do: func() { chose = append(chose, 1) }},
+		{label: "同名", do: func() { chose = append(chose, 2) }},
+	}}, nil)
+	settle(tt) // it panicked here, two keys one
+	r, ok := tt.Find("同名")
+	if !ok {
+		t.Fatalf("no row in %q", tt.Texts())
+	}
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2+39)
+	tt.Frame()
+	if len(chose) != 1 || chose[0] != 2 {
+		t.Errorf("chose %v, want the second row", chose)
+	}
+}
+
 // Removing a song from the listener's playlist takes its row away at once,
 // and asks NetEase to take it out.
 func TestRemoveSongFromPlaylist(t *testing.T) {

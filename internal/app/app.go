@@ -58,6 +58,9 @@ type app struct {
 	// presence shows on Discord what plays (presence.go), nil without.
 	presence *discord.Client
 
+	// together is the 一起听 room the listener is in, if any (together.go).
+	together togetherState
+
 	win   *mygo.Window
 	notch *notch
 	tray  *mygo.Tray // the icon in the menu bar or notification area, while it shows
@@ -111,6 +114,7 @@ type app struct {
 	mine, saved    []netease.Playlist // the listener's playlists: made, and saved
 	savingPl       map[int64]bool     // the playlists whose saving or its end is on its way
 	recPlaylists   []netease.Playlist // the day's playlists picked for the listener
+	recOpen        bool               // 今日为你推荐 shows all of them
 	myAlbums       []netease.AlbumProfile
 	myAlbumsErr    string
 	myAlbumsBusy   bool
@@ -135,9 +139,16 @@ type app struct {
 	librarySync    librarySync
 	playlistAt     map[int64]time.Time
 	redCounts      map[int64]*redCountState
-	toast          string   // a message to show once
-	toastAs        string   // what the toast says the state of, to take the place of the last
-	picked         pickedUp // the song a login picked up, waiting to play
+	leaves         map[string][]*rowLeave // rows on their way out of lists (list_leave.go)
+	queueTakeOut   []netease.Track        // songs to take out of the queue as it is built next
+	queueRowsBuilt bool                   // a queue's rows were built this frame, to take them out with
+	trackSeen      trackSeen              // what the list of songs showed last (track_leave.go)
+	tracksLeaving  bool                   // songs are leaving the list of songs
+	seen           map[string]*keyedSeen  // what keyed lists showed last (list_leave.go)
+	chorus         chorusState            // where songs' choruses are (chorus.go)
+	toast          string                 // a message to show once
+	toastAs        string                 // what the toast says the state of, to take the place of the last
+	picked         pickedUp               // the song a login picked up, waiting to play
 
 	// The episodes the listener likes, and doesn't, as far as NetEase has
 	// answered, and those asked about: see ui_like.go.
@@ -187,6 +198,7 @@ type app struct {
 	scrolled   route // the page trackList and pageScroll are of
 
 	mineCollapsed, savedCollapsed bool
+	mineSidebar                   mineSidebar
 	albumsCollapsed               bool
 	mineView                      mineView // the search on the listener's page, and the kinds opened on it
 
@@ -270,6 +282,7 @@ type app struct {
 	mk                    motionKit    // what the motion of the app keeps from frame to frame (motion_kit.go)
 	reveal                *themeReveal // light turning dark or back, revealed from the control (theme_reveal.go)
 	dialogScaling         bool         // the dialog being built grows in (scalingBody)
+	dialogsUp             int          // how many dialogs this frame built so far
 	dialogFlying          bool         // the dialog being built flies out of what opened it, dialogFlyK of the way
 	dialogFlyK            float32
 	playFlies             func(ui.Element)   // what hides the play button being built as it flies
@@ -286,6 +299,9 @@ type app struct {
 	deskLineAt            ui.Rect            // where the desktop lyrics laid out their line last
 	deskStood             []deskStood        // where the standing lyrics laid out each character last
 	deskSlider            deskSlideState     // how far the desktop lyrics' long line has slid (desk_scroll.go)
+	pageImg               pageImageState     // the main window's own background picture, as loaded
+	pageImgOut            pageImageState     // the picture that was the background, fading out as none is chosen
+	pageGallery           pageGallery        // the pictures kept for it, in a gallery (page_gallery.go)
 	desk                  deskState          // the desktop lyrics' unlock button, and what they keep out of the way of
 	sleep                 sleepState         // the timer that pauses the music
 	keys                  shortcutState      // the global keys and the menu keys
@@ -343,9 +359,10 @@ type app struct {
 	ownCovers ownCovers
 	opened    *openedFiles // the songs opened with Cloudy, coming in
 
-	restored     bool   // playback picked up where it was left
-	savedSession string // the session as last kept
-	sessionDue   bool   // a save of the session is due
+	restored     bool        // playback picked up where it was left
+	savedSession string      // the session as last kept
+	sessionDue   bool        // a save of the session is due
+	resume       resumeState // where playlists were left (#145)
 
 	style         styleState   // the day's songs in the styles picked
 	deck          deckState    // the home page's calendar of the daily and style cards
@@ -354,8 +371,11 @@ type app struct {
 	hist          historyDaily // the past daily recommendations NetEase keeps
 	deckDrawer    bool         // the settings' drawer of what the calendar holds is open
 	deckSort      deckSort     // a page dragged to a new place in that drawer
+	deckSwap      deckSwap     // a page on its way between its lists there
 	sideDrawer    bool         // the settings' drawer of what the sidebar shows is open
 	sideSort      sideSort     // an item dragged to a new place in it
+	homeDrawer    bool         // the settings' drawer of the home page's sections is open
+	homeSort      sideSort     // a section dragged to a new place in it
 	queueAdding   bool         // the queue's drawer of playlists to add it to is open
 	radar         radarState   // NetEase's radars on the home page
 	lyricDownload lyricDownloadState
@@ -407,6 +427,10 @@ func (a *app) redraw() {
 	}
 	if a.miniWin != nil {
 		a.miniWin.Invalidate()
+	}
+	if a.more.miniMore.win != nil {
+		// Its queue lights the song playing.
+		a.more.miniMore.win.Invalidate()
 	}
 }
 
@@ -467,6 +491,8 @@ func Run() error {
 		moveOldData()
 		copyFormerData()
 	}
+	// After the lock, and in the data directory where it stays.
+	startCrashLog()
 	mygo.App.SetLanguages(appLanguage)
 	// An isolated profile too, where only its own copy would update and
 	// only when asked (UpdateChecks is off below).
@@ -502,7 +528,7 @@ func Run() error {
 		a.useMediaCover(false)
 		a.useOwnCovers()
 		a.pl.Normalize = func() bool { return a.settings.Normalize }
-		a.pl.Crossfade = a.crossfade
+		a.pl.Crossfade = a.togetherCrossfade
 		a.pl.Cache = newSongCache(a.settings.CacheFolder, a.settings.CacheMB)
 		a.pl.Loud = openLoudness()
 		go player.DropStreamSpools()
@@ -512,7 +538,11 @@ func Run() error {
 			a.listened(t, played, ended)
 			a.keepListened(t, played, ended, time.Now())
 			a.remember(t, played, ended)
+			if ended {
+				a.together.natural = true
+			}
 		}
+		a.pl.Leaving = a.noteSpot
 		a.pl.SongStopped = func() {
 			a.sleep.minutes = 0
 			a.toast = "定时结束，本首播完后已暂停"
@@ -521,16 +551,20 @@ func Run() error {
 		a.pl.Changed = func() {
 			a.keepSession()
 			a.noteQueueSource()
+			a.followResume()
 			a.autoFollow()
 			a.syncCaptions()
 			a.syncThumbs()
 			a.syncPresence()
+			a.togetherNoteLocal()
 			// 暂停后的桌面歌词已停止定时刷新，恢复播放时需唤醒其他窗口。
 			a.redraw()
 		}
 		a.volume = a.settings.Volume
 		a.pl.SetVolume(a.volume)
 		a.windowMaterial = a.settings.mainWindowMaterial()
+		startHidden := a.startsHidden()
+		a.art.setHidden(startHidden)
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:         mygo.App.Name(),
 			Width:         1180,
@@ -548,7 +582,7 @@ func Run() error {
 			BackgroundColor:      "light-dark(#ffffff, #141416)",
 			Content:              ui.View(a.view),
 			// Started at login, as the listener asked: to the tray.
-			Hidden: a.startsHidden(),
+			Hidden: startHidden,
 		})
 		a.setMenu()
 		if isolatedProfile {
@@ -569,7 +603,10 @@ func Run() error {
 		// From the menu bar alone, the Dock icon shows while the window
 		// does.
 		a.syncDock()
-		a.win.OnShow(a.syncDock)
+		a.win.OnShow(func() {
+			a.art.setHidden(false)
+			a.syncDock()
+		})
 		a.win.OnHide(func() {
 			a.syncDock()
 			a.privateWindowPaused()

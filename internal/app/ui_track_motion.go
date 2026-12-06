@@ -75,7 +75,8 @@ func (a *app) trackRowShift(row ui.Element, top, part float32) float32 {
 		anim = motionLand
 	}
 	shift := row.AnimateTo("song-shift", part, anim)
-	if a.motion == motionFull && place.revision != a.likeRevision+a.orderRevision && place.top != top {
+	// Songs leaving move the rows after them themselves (track_leave.go).
+	if a.motion == motionFull && place.revision != a.likeRevision+a.orderRevision && place.top != top && !a.tracksLeaving {
 		row.Jump("song-shift", shift+place.top-top)
 		shift = row.AnimateTo("song-shift", part, anim)
 	} else if a.motion != motionFull {

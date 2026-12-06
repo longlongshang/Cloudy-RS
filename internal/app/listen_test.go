@@ -1,9 +1,12 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,5 +169,153 @@ func TestListenKeepsPlays(t *testing.T) {
 	a.profile = &netease.Profile{UserID: 43}
 	if l := a.ledger(); l.uid != 43 || len(l.plays) != 0 {
 		t.Fatalf("account 43: %+v", l.plays)
+	}
+}
+
+// Two copies of Cloudy on the same data each wrote the week from what they
+// had read at start, and each write took the other's plays off the disk.
+// What the file holds that the ledger has not now comes into it before the
+// write, and ledger.log tells of it.
+func TestListenKeepsAnotherCopysPlays(t *testing.T) {
+	dir := t.TempDir()
+	old := listenDir
+	listenDir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { listenDir = old })
+	mon := time.Date(2026, 11, 30, 0, 0, 0, 0, beijing)
+	a := newTestApp()
+	a.profile = &netease.Profile{UserID: 42}
+	first := playAt(song(1, "one"), mon.Add(time.Hour), 200, "")
+	a.keepPlay(first)
+	week := filepath.Join(dir, "42", weekFile(mon))
+	waitFor := func(want []listenEntry) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			plays, _ := readLedger(42)
+			if reflect.DeepEqual(plays, want) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("on disk %v, want %v", plays, want)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	waitFor([]listenEntry{first})
+	// The other copy, on the same disk, keeps a play of its own.
+	theirs := playAt(song(2, "two"), mon.Add(2*time.Hour), 6*3600, "android")
+	b, _ := json.Marshal([]listenEntry{first, theirs})
+	if err := writeFileAtomic(week, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mine := playAt(song(3, "three"), mon.Add(3*time.Hour), 180, "")
+	a.keepPlay(mine)
+	want := []listenEntry{first, theirs, mine}
+	if !reflect.DeepEqual(a.listen.plays, want) {
+		t.Fatalf("ledger %v, want %v", a.listen.plays, want)
+	}
+	waitFor(want)
+	if r := a.report(mon); r.secs != 200+6*3600+180 {
+		t.Fatalf("week %d s", r.secs)
+	}
+	note, err := os.ReadFile(filepath.Join(dir, "42", "ledger.log"))
+	if err != nil || !strings.Contains(string(note), "load (account was 0)") || !strings.Contains(string(note), "held 1 plays the ledger had not") || !strings.Contains(string(note), "week 11-30: 3 plays") {
+		t.Fatalf("ledger.log %q, %v", note, err)
+	}
+}
+
+// Losing a ledger's metadata used to replace intact weekly plays with the shared recent history.
+func TestListenRepairsMetaAndKeepsWeeks(t *testing.T) {
+	for name, meta := range map[string]string{
+		"missing":     "",
+		"malformed":   "{",
+		"bad type":    `{"since":42,"since":"invalid"}`,
+		"nonpositive": `{"since":-1}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			old := listenDir
+			listenDir = func() (string, error) { return dir, nil }
+			t.Cleanup(func() { listenDir = old })
+			history := tempHistory(t)
+			mon := time.Date(2026, 11, 23, 0, 0, 0, 0, beijing)
+			write := func(path string, value any) []byte {
+				t.Helper()
+				b, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := writeFileAtomic(path, b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			write(history, []playedSong{{Track: song(99, "shared"), At: mon.Add(time.Hour).UnixMilli()}})
+			account := filepath.Join(dir, "42")
+			currentWeek := filepath.Join(account, weekFile(mon))
+			previousWeek := filepath.Join(account, weekFile(mon.AddDate(0, 0, -7)))
+			x := song(5, "repeat")
+			older := playAt(song(6, "other week"), mon.Add(-time.Hour), 47, "pc")
+			first := playAt(x, mon.Add(time.Hour), 90, "")
+			first.Src = "playlist"
+			second := playAt(x, mon.Add(2*time.Hour), 200, "android")
+			previousBytes := write(previousWeek, []listenEntry{older})
+			currentBytes := write(currentWeek, []listenEntry{first, second})
+			if meta != "" {
+				if err := os.WriteFile(filepath.Join(account, "meta.json"), []byte(meta), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			a := newTestApp()
+			a.recent.loaded = false
+			a.profile = &netease.Profile{UserID: 42}
+			want := []listenEntry{older, first, second}
+			started := time.Now().UnixMilli()
+			l := a.ledger()
+			if !reflect.DeepEqual(l.plays, want) || l.since < started {
+				t.Fatalf("recovered %v since %d, want %v and a new coverage date", l.plays, l.since, want)
+			}
+			if got, err := os.ReadFile(currentWeek); err != nil || string(got) != string(currentBytes) {
+				t.Fatalf("metadata repair changed intact week: %s, %v", got, err)
+			}
+			if _, since := readLedger(42); since != l.since {
+				t.Fatalf("repaired metadata records %d, want %d", since, l.since)
+			}
+
+			third := playAt(x, mon.Add(3*time.Hour), 64, "")
+			third.Src = "search"
+			a.keepPlay(third)
+			want = append(want, third)
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				plays, _ := readLedger(42)
+				if reflect.DeepEqual(plays, want) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("week append on disk: %v, want %v", plays, want)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			b := newTestApp()
+			b.profile = a.profile
+			if got := b.ledger(); !reflect.DeepEqual(got.plays, want) || got.since != l.since {
+				t.Fatalf("reopened ledger: %v since %d, want %v since %d", got.plays, got.since, want, l.since)
+			}
+			if got, err := os.ReadFile(previousWeek); err != nil || string(got) != string(previousBytes) {
+				t.Fatalf("append changed a different week: %s, %v", got, err)
+			}
+
+			b.profile = &netease.Profile{UserID: 43}
+			b.recent.loaded = false
+			if got := b.ledger(); len(got.plays) != 0 {
+				t.Fatalf("new account imported shared history: %v", got.plays)
+			}
+			b.loadHistory()
+			if len(b.recent.played) != 1 || b.recent.played[0].Track.ID != 99 {
+				t.Fatalf("shared history was lost: %v", b.recent.played)
+			}
+		})
 	}
 }

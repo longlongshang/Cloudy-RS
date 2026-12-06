@@ -97,6 +97,19 @@ type settings struct {
 	// transparency effects are off: the app draws it itself, and some turn
 	// those off for the taskbar's look, not to keep apps opaque (#69).
 	IgnoreSystemTransparency bool `json:"ignoreSystemTransparency,omitempty"`
+	// PageImage is the main window's own background picture, a copy kept
+	// in the app's data (page_image.go), "" for none; PageImageShow how
+	// much of it shows through the window's color, 0 for the default, and
+	// PageImageBlur softens it (#222).
+	PageImage     string  `json:"pageImage,omitempty"`
+	PageImageShow float64 `json:"pageImageShow,omitempty"`
+	PageImageBlur bool    `json:"pageImageBlur,omitempty"`
+	// PageImageLabel is the chosen picture's own file name, for the
+	// settings to show.
+	PageImageLabel string `json:"pageImageLabel,omitempty"`
+	// PageImages are the pictures kept for the background, the gallery of
+	// 自定义背景 (page_gallery.go), PageImage one of them.
+	PageImages []pageImageItem `json:"pageImages,omitempty"`
 	// GlassPreviewBg is the picture the glass preview lies over, by its
 	// label in glassBackdrops: "" for the first.
 	GlassPreviewBg string `json:"glassPreviewBg,omitempty"`
@@ -200,8 +213,28 @@ type settings struct {
 	// DeskColor is the color the desktop lyrics light in: "" for the
 	// cover's, "accent" for the app's, else one of deskColors.
 	DeskColor string `json:"deskColor,omitempty"`
+	// ChorusMarks shows the choruses on the progress bars (#94): off
+	// unless turned on, also for those updating.
+	ChorusMarks bool `json:"chorusMarks,omitempty"`
 	// DeskFont is the desktop lyrics' own font, "" for the lyrics'.
 	DeskFont string `json:"deskFont,omitempty"`
+	// DeskDown keeps the desktop lyrics down on the desktop, under the
+	// other windows, as the mini window's 固定在桌面 does (#233).
+	DeskDown bool `json:"deskDown,omitempty"`
+	// DeskNoUnlock shows no unlock button over locked lyrics, for a pointer
+	// passing over them in a game not to unlock them (#255): the tray's
+	// menu, the shortcut or the settings unlock them.
+	DeskNoUnlock bool `json:"deskNoUnlock,omitempty"`
+	// DeskAlign is where lying lyrics' lines line up: "" in the middle,
+	// "left" or "right", for lyrics by a screen's edge to grow away from it
+	// (#173).
+	DeskAlign string `json:"deskAlign,omitempty"`
+	// DeskOpacity is how opaque the lyrics are, their tools not: 0 for
+	// whole, else from deskOpacityMin to 1 (#173).
+	DeskOpacity float64 `json:"deskOpacity,omitempty"`
+	// DeskStill changes the line at once, rather than the new one rising in
+	// as the one before goes (#173).
+	DeskStill bool `json:"deskStill,omitempty"`
 	// NpWholeLines lights the line sung in Now Playing whole, at once,
 	// rather than word by word as it is sung.
 	NpWholeLines bool `json:"npWholeLines,omitempty"`
@@ -227,6 +260,11 @@ type settings struct {
 	// MiniDesk keeps the mini window down on the desktop, under the other
 	// windows, rather than over them.
 	MiniDesk bool `json:"miniDesk,omitempty"`
+	// MiniLocked holds the mini window where it is, at its size: no drag
+	// moves it, no edge resizes it (#196).
+	MiniLocked bool `json:"miniLocked,omitempty"`
+	// MiniStill keeps the mini window's record from turning (#204).
+	MiniStill bool `json:"miniStill,omitempty"`
 	// Smoke makes the progress bars comets trailing smoke as music plays,
 	// for a few percent of a core: the listener turns it on.
 	Smoke bool `json:"smoke"`
@@ -294,6 +332,10 @@ type settings struct {
 	SideOrder  []string `json:"sideOrder,omitempty"`
 	SideHidden []string `json:"sideHidden,omitempty"`
 	SideFolded []string `json:"sideFolded,omitempty"`
+	// HomeOrder is the order of the home page's sections, by homeSection
+	// id; HomeHidden those it does not show (#228).
+	HomeOrder  []string `json:"homeOrder,omitempty"`
+	HomeHidden []string `json:"homeHidden,omitempty"`
 	// LocalFolders are the folders of the listener's own music, which the
 	// 本地音乐 page lists and watches.
 	LocalFolders []string `json:"localFolders,omitempty"`
@@ -342,6 +384,12 @@ type settings struct {
 	// SidebarAll lists every playlist and album in the sidebar, rather than
 	// the first few with a way to the listener's page for the rest.
 	SidebarAll bool `json:"sidebarAll,omitempty"`
+	// SidebarPlaylistOrder keeps the order of created playlists by account.
+	SidebarPlaylistOrder map[int64][]int64 `json:"sidebarPlaylistOrder,omitempty"`
+	// SidebarRecent lists the listener's own playlists in the sidebar by
+	// when they were last played on this computer, the latest first, 我喜欢的
+	// 音乐 still at the top, rather than in SidebarPlaylistOrder (#195).
+	SidebarRecent bool `json:"sidebarRecent,omitempty"`
 	// PlaylistSort is how the listener's page lists playlists: empty for
 	// NetEase's own order, name or songs.
 	PlaylistSort string `json:"playlistSort,omitempty"`
@@ -358,7 +406,8 @@ type settings struct {
 	PowerSaver  bool          `json:"powerSaver,omitempty"`
 	SaverBefore *savedEffects `json:"saverBefore,omitempty"`
 
-	path string // where they were loaded from, and are saved to
+	path    string // where they were loaded from, and are saved to
+	pathErr error  // startup could not locate the profile, unlike deliberately unsaved defaults
 	// loaded is whether they came from a file: the app ran here before.
 	loaded bool
 	// opaque is the desktop asking for opaque surfaces (Windows's
@@ -566,6 +615,9 @@ func loadSettings() settings {
 	s := defaultSettings()
 	if path, err := settingsPath(); err == nil {
 		s = loadSettingsFrom(path)
+	} else {
+		log.Println("settings:", err)
+		s.pathErr = err
 	}
 	return s
 }
@@ -593,7 +645,7 @@ func loadSettingsFrom(path string) settings {
 func (s settings) save() error {
 	path := s.path
 	if path == "" {
-		return nil
+		return s.pathErr
 	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {

@@ -251,9 +251,20 @@ func (a *app) miniView(c *ui.Context) {
 	w, h := c.Size()
 	layout := miniLayoutOf(w, h)
 	root := ui.Box(c.Key("mini")).Fill().Radius(miniRadius(layout, h)).TextColor(white).
-		Background(a.miniSurface()).Border(1, white.Alpha(0.14)).DragWindow()
+		Background(a.miniSurface()).Border(1, white.Alpha(0.14))
+	locked := a.settings.MiniLocked
+	if !locked {
+		root.DragWindow()
+	}
 	over := root.Hovered()
 	root.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
+			// Its panel, from anywhere on it: a narrow strip has no room
+			// for the gear. Taken here, not with RightClicked, which makes
+			// the window's handle a button that a press no longer moves.
+			miniRightClick(a)
+			return true
+		}
 		if a.scrollVolume(ev) {
 			a.more.miniVolumeAt = c.Now()
 			return true
@@ -271,8 +282,12 @@ func (a *app) miniView(c *ui.Context) {
 		default:
 			a.miniSquareView(c, tr, w, h, over)
 		}
-		a.miniGrips(c)
+		if !locked {
+			a.miniGrips(c)
+		}
 	})
+	// ← and → go back and on there too.
+	a.seekKeys(c)
 	switch {
 	case layout >= miniCard && pl.Playing():
 		c.After(200 * time.Millisecond) // the line sung
@@ -293,6 +308,10 @@ func miniRadius(l miniLayout, h float32) float32 {
 var restoreFromMini func(*app)
 
 func init() { restoreFromMini = (*app).closeMini }
+
+// miniRightClick is what a right click on the mini window does: its panel;
+// tests count it.
+var miniRightClick = (*app).toggleMiniMore
 
 // miniCover is the cover at size: the disc, turning, while small; else the
 // cover, square. Hovered, it dims under the expand mark, and a click on it
@@ -319,6 +338,9 @@ func (a *app) miniCover(c *ui.Context, tr *netease.Track, size float32, square b
 			ui.Box(c).Size(size, size).Radius(14).Shadow(0, 8, 24, -6, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
 				a.coverFill(c, tr.Album.PicURL, miniArtPx(size, size), 14)
 			})
+		case !a.miniSpins():
+			// Still, as chosen, or as motion is less (#204).
+			a.cover(c, tr.Album.PicURL, 120, size, size/2)
 		default:
 			frame := discSmooth
 			if size < 60 {
@@ -355,10 +377,14 @@ func (a *app) miniTitle(c *ui.Context, tr *netease.Track, size float32, percent 
 	})
 }
 
-// miniBack goes back to the main window, after the pin if pin.
-func (a *app) miniBack(c *ui.Context, over, pin bool) {
-	if pin {
-		a.miniPin(c, over)
+// miniBack goes back to the main window, after the lock if lock and the
+// gear of its panel if gear.
+func (a *app) miniBack(c *ui.Context, over, lock, gear bool) {
+	if lock {
+		a.miniLock(c, over)
+	}
+	if gear {
+		a.miniGear(c, over)
 	}
 	ink := white.Alpha(0.35)
 	if over {
@@ -420,7 +446,7 @@ func (a *app) miniStripView(c *ui.Context, tr *netease.Track, w, h float32, over
 		ui.Row(c).Gap(0).AlignItems(ui.Center).Shrink(0).Children(func() {
 			a.miniControls(c, tr, 1, w >= 380)
 		})
-		a.miniBack(c, over, w >= 340)
+		a.miniBack(c, over, w >= 340, w >= 300)
 	})
 	a.miniScrubber(c).Absolute().Left(h / 2).Right(h / 2).Bottom(-3)
 }
@@ -432,7 +458,7 @@ func (a *app) miniStandardView(c *ui.Context, tr *netease.Track, w float32, over
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
 				a.miniTitle(c, tr, 14, w < 380)
-				a.miniBack(c, over, true)
+				a.miniBack(c, over, true, true)
 			})
 			ui.Row(c).Gap(2).AlignItems(ui.Center).Margin(3, 0, 0, -6).Children(func() {
 				a.miniControls(c, tr, 1, w >= 330)
@@ -446,33 +472,57 @@ func (a *app) miniStandardView(c *ui.Context, tr *netease.Track, w float32, over
 	a.miniScrubber(c).Absolute().Left(18).Right(18).Bottom(5)
 }
 
-// miniLyric is the line sung, and the one after it or its translation.
+// miniLyric is the line sung, and under it what 原文下方 asks for or the
+// one after it.
 func (a *app) miniLyric(c *ui.Context, tr *netease.Track, size float32, center bool) {
 	main, next := "", ""
 	if tr != nil {
 		lines, _ := a.shownLyrics()
-		if cur := lyrics.Index(lines, a.lyricPos()); cur >= 0 && cur < len(lines) {
-			main = lines[cur].Text
-			switch {
-			case lines[cur].Translation != "" && a.settings.LyricTrans:
-				next = lines[cur].Translation
-			case cur+1 < len(lines):
-				next = lines[cur+1].Text
-			}
-		} else if len(lines) > 0 {
-			next = lines[0].Text
-		}
+		main, next, _ = a.lyricPair(lines)
 		if main == "" && next == "" {
 			main = tr.Album.Name
 		}
 	}
-	// Centered, alone on the cover, a long line takes two lines rather
-	// than ending in an ellipsis.
-	col := ui.Column(c.Key("mini-lyric")).Gap(4).MinWidth(0).AlignItems(ui.Stretch)
+	a.lyricLines(c, "mini-lyric", main, next, size, 4, 8, center)
+}
+
+// lyricPair is what the mini window and the analysis show of lines where
+// the song is: the line sung, and under it what 原文下方 asks for, its
+// translation or how it reads, or else the next line with words (#296).
+// cur is the line sung, -1 before the first.
+func (a *app) lyricPair(lines []lyrics.Line) (main, next string, cur int) {
+	cur = lyrics.Index(lines, a.lyricPos())
+	if cur < 0 || cur >= len(lines) {
+		if len(lines) > 0 {
+			next = lines[0].Text
+		}
+		return "", next, -1
+	}
+	l := lines[cur]
+	switch {
+	case l.Translation != "" && a.settings.LyricTrans:
+		return l.Text, l.Translation, cur
+	case l.Roman != "" && a.settings.LyricRoman:
+		return l.Text, l.Roman, cur
+	}
+	for _, n := range lines[cur+1:] {
+		if n.Text != "" {
+			return l.Text, n.Text, cur
+		}
+	}
+	return l.Text, "", cur
+}
+
+// lyricLines shows main, large, and next under it, smaller and faint, as
+// the mini window has them: a new line rises rise into place as the one
+// before rises away, and the line under it changes along. Centered, a long
+// line takes two lines rather than ending in an ellipsis.
+func (a *app) lyricLines(c *ui.Context, key, main, next string, size, gap, rise float32, center bool) ui.Element {
+	col := ui.Column(c.Key(key)).Gap(gap).MinWidth(0).AlignItems(ui.Stretch)
 	a.lyricFace(col)
 	col.Children(func() {
 		line := ui.Text(c.Key(main), main).FontSize(size).FontWeight(700).TextColor(white.Alpha(0.95)).
-			Transition(ui.ElementTransition{Animation: &motionPane, Enter: &ui.Motion{Y: 8}, Exit: &ui.Motion{Y: -8}})
+			Transition(ui.ElementTransition{Animation: &motionPane, Enter: &ui.Motion{Y: rise}, Exit: &ui.Motion{Y: -rise}})
 		after := ui.Text(c.Key("next"+next), next).FontSize(size * 0.78).TextColor(white.Alpha(0.5))
 		if center {
 			line.TextAlign(ui.Center).MaxLines(2).LineHeight(1.3)
@@ -482,6 +532,7 @@ func (a *app) miniLyric(c *ui.Context, tr *netease.Track, size float32, center b
 			after.SingleLine()
 		}
 	})
+	return col
 }
 
 // miniCardView is the card: the cover beside all the rest.
@@ -493,7 +544,7 @@ func (a *app) miniCardView(c *ui.Context, tr *netease.Track, w, h float32, over 
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Height(side).Gap(0).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
 				a.miniTitle(c, tr, 16*scale, false)
-				a.miniBack(c, over, true)
+				a.miniBack(c, over, true, true)
 			})
 			ui.Spacer(c)
 			a.miniLyric(c, tr, 15*scale, false)
@@ -555,7 +606,7 @@ func (a *app) miniSquareView(c *ui.Context, tr *netease.Track, w, h float32, ove
 	scale := min(1.3, max(1, w/300))
 	rest := 1 - k
 	if rest > 0.01 {
-		ui.Row(c).Absolute().Top(10).Right(10).Opacity(rest).Children(func() { a.miniBack(c, true, true) })
+		ui.Row(c).Absolute().Top(10).Right(10).Opacity(rest).Children(func() { a.miniBack(c, true, true, true) })
 		ui.Column(c.Key("square-foot")).Absolute().Left(18).Right(18).Bottom(14).Gap(6).AlignItems(ui.Stretch).
 			Opacity(rest).Translate(0, 10*k).Children(func() {
 			a.miniTitle(c, tr, 17*scale, false)
@@ -575,9 +626,10 @@ func (a *app) miniSquareView(c *ui.Context, tr *netease.Track, w, h float32, ove
 	}
 	if k > 0.01 {
 		// Alone, the lyrics: centered, low, and a size larger, rising into
-		// place as the rest goes.
+		// place as the rest goes, straight on the cover, with nothing under
+		// them.
 		ui.Column(c.Key("square-lyric")).Absolute().Left(22).Right(22).Bottom(h*0.1+8).AlignItems(ui.Center).
-			Opacity(k).Translate(0, 14*(1-k)).PassThrough().Shadow(0, 2, 12, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
+			Opacity(k).Translate(0, 14*(1-k)).PassThrough().Children(func() {
 			a.miniLyric(c, tr, 19*scale, true)
 		})
 	}
@@ -589,11 +641,11 @@ const miniIdleAfter = 1500 * time.Millisecond
 
 // drawSquareShade darkens the cover of the square where things are over it:
 // its top a little, for its buttons, and its foot, for the rest. Idle (k
-// 1), only the foot, under the lyrics, and less.
+// 1), with only the lyrics over it, nothing: the cover shows as it is.
 func drawSquareShade(p *ui.Painter, r ui.Rect, k float32) {
 	top := 0.25 * (1 - k)
 	mid := 0.15 * (1 - k)
-	foot := lerp(0.78, 0.62, k)
+	foot := 0.78 * (1 - k)
 	p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
 		{Color: ui.RGBA(0, 0, 0, top), At: 0}, {Color: ui.RGBA(0, 0, 0, 0), At: 0.22},
 		{Color: ui.RGBA(0, 0, 0, mid), At: lerp(0.42, 0.55, k)}, {Color: ui.RGBA(0, 0, 0, foot), At: 1},
@@ -630,21 +682,49 @@ func (a *app) sinkMini() {
 	}
 }
 
-// miniPin keeps the mini window on the desktop, or over the others again.
-func (a *app) miniPin(c *ui.Context, over bool) {
-	ink, tip := white.Alpha(0.35), "固定在桌面"
+// miniOnInk is the ink of the mini window's buttons for what is on: the
+// lock locked, the panel open.
+var miniOnInk = ui.Hex("#7cc4ff")
+
+// miniLock holds the mini window where it is, at its size, or lets it go
+// (#196): in the place the pin had, which went into the panel. Its
+// buttons work all the same.
+func (a *app) miniLock(c *ui.Context, over bool) {
+	ink, tip, icon := white.Alpha(0.35), "锁定位置和大小", iconUnlock
 	if over {
 		ink = white.Alpha(0.85)
 	}
-	if a.settings.MiniDesk {
-		ink, tip = ui.Hex("#7cc4ff"), "取消固定，回到最上层"
+	if a.settings.MiniLocked {
+		ink, tip, icon = miniOnInk, "解除锁定", iconLock
 	}
-	// Tilted, as a pushpin is pressed in: along the arrows beside it.
-	pin := roundButton(c.Key("pin"), 14, ink, tip).Size(26, 26).Shrink(0).Tooltip(tip)
-	pin.Children(func() { ui.Icon(c, iconPin).Size(14, 14).Rotate(45) })
-	if pin.Clicked() {
-		a.settings.MiniDesk = !a.settings.MiniDesk
+	lock := roundButton(c.Key("lock"), 13, ink, tip).Size(26, 26).Shrink(0).Tooltip(tip)
+	lock.Children(func() {
+		// The shackle closes or opens as the icon changes, on a little
+		// spring, the old one fading.
+		ui.Icon(c.Key(icon), icon).Size(13, 13).
+			Transition(ui.ElementTransition{Animation: &motionPress, Enter: &ui.Motion{Scale: 0.7}, Exit: &ui.Motion{Scale: 0.7}})
+	})
+	if lock.Clicked() {
+		a.settings.MiniLocked = !a.settings.MiniLocked
 		a.settings.save()
-		a.applyMiniLayer()
 	}
 }
+
+// miniGear opens the mini window's panel, or closes it.
+func (a *app) miniGear(c *ui.Context, over bool) {
+	ink := white.Alpha(0.35)
+	if over {
+		ink = white.Alpha(0.85)
+	}
+	if a.more.miniMore.win != nil {
+		ink = miniOnInk
+	}
+	gear := iconButton(c.Key("gear"), iconSettings, 14, ink, "迷你窗口设置").Size(26, 26).Shrink(0).Tooltip("设置")
+	if gear.Clicked() {
+		a.toggleMiniMore()
+	}
+}
+
+// miniSpins reports whether the mini window's record turns: unless kept
+// still, as the bar's, with full motion.
+func (a *app) miniSpins() bool { return !a.settings.MiniStill && a.motion == motionFull }

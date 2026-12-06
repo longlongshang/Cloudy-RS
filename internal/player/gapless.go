@@ -329,7 +329,7 @@ func (p *Player) nearEnd(left time.Duration) {
 		return
 	}
 	at := p.nextPosition()
-	if at < 0 || p.repeat == RepeatOne || p.StopAfterSong {
+	if at < 0 || p.repeat == RepeatOne || p.StopAfterSong || p.Again() {
 		return
 	}
 	next := p.queue[p.order[at]]

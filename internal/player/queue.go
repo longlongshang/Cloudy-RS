@@ -77,7 +77,7 @@ func (p *Player) PlayNowAt(t netease.Track, from time.Duration) {
 }
 
 func (p *Player) playNow(t netease.Track, from time.Duration) {
-	p.choice++
+	p.choose()
 	p.endRadio()
 	if len(p.order) == 0 {
 		p.playQueue([]netease.Track{t}, 0, max(from, 0))
@@ -186,6 +186,9 @@ func (p *Player) ClearUpcoming() {
 // Clear empties the queue, the track playing too: the music stops, and
 // nothing is left to play until something is chosen again. A radio ends.
 func (p *Player) Clear() {
+	if p.Leaving != nil && p.track != nil {
+		p.Leaving()
+	}
 	if p.radio != "" || p.feed != nil {
 		p.endRadio()
 	}

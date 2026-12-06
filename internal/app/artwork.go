@@ -271,7 +271,12 @@ func artOf(b []byte, url string, backdrop, sticker, animate bool) (*artwork, err
 // quickly as a row comes back into view. Already small, or not a picture
 // it reads, it stays as it is.
 func thumbnail(b []byte, n int) []byte {
-	img, _, err := image.Decode(bytes.NewReader(stillCover(b)))
+	still := stillCover(b)
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(still))
+	if err != nil || cfg.Width <= n && cfg.Height <= n {
+		return b
+	}
+	img, _, err := image.Decode(bytes.NewReader(still))
 	if err != nil {
 		return b
 	}
@@ -390,7 +395,6 @@ func firstWebPFrame(b []byte) []byte {
 	}
 }
 
-// shrink averages img down to n×n pixels.
 // meanLight is how light img is on the whole, 0 black to 1 white.
 func meanLight(img image.Image) float32 {
 	small := shrink(img, 16)
@@ -405,9 +409,11 @@ func meanLight(img image.Image) float32 {
 	return float32(sum / float64(n))
 }
 
+// shrink averages img down to n×n pixels.
 func shrink(img image.Image, n int) *image.RGBA {
 	b := img.Bounds()
 	out := image.NewRGBA(image.Rect(0, 0, n, n))
+	fast, _ := img.(image.RGBA64Image)
 	for y := range n {
 		for x := range n {
 			x0, x1 := b.Min.X+x*b.Dx()/n, b.Min.X+(x+1)*b.Dx()/n
@@ -415,8 +421,14 @@ func shrink(img image.Image, n int) *image.RGBA {
 			var r, g, bl, cnt uint32
 			for yy := y0; yy < max(y1, y0+1); yy += max(1, (y1-y0)/4) {
 				for xx := x0; xx < max(x1, x0+1); xx += max(1, (x1-x0)/4) {
-					cr, cg, cb, _ := img.At(xx, yy).RGBA()
-					r, g, bl, cnt = r+cr>>8, g+cg>>8, bl+cb>>8, cnt+1
+					if fast != nil {
+						p := fast.RGBA64At(xx, yy)
+						r, g, bl = r+uint32(p.R>>8), g+uint32(p.G>>8), bl+uint32(p.B>>8)
+					} else {
+						cr, cg, cb, _ := img.At(xx, yy).RGBA()
+						r, g, bl = r+cr>>8, g+cg>>8, bl+cb>>8
+					}
+					cnt++
 				}
 			}
 			out.SetRGBA(x, y, color.RGBA{uint8(r / cnt), uint8(g / cnt), uint8(bl / cnt), 255})

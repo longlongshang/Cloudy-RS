@@ -49,7 +49,7 @@ func (a *app) exclusiveRow(k *settingsKit) {
 		return
 	}
 	s := &a.settings
-	r := settingRow{label: "独占模式", desc: "Cloudy 单独占用输出设备，按每首歌的采样率原样送给声卡，不经过系统混音。音量 100%、关掉音效和音量均衡时，声卡收到的和文件里的一模一样。开启时其他程序没有声音，系统音量合成器调不了 Cloudy 的音量；停止播放几秒后让出设备"}
+	r := settingRow{label: "独占模式", desc: "Cloudy 单独占用输出设备，按每首歌的采样率原样送给声卡，不经过系统混音。音量 100%、关掉音效和音量均衡时，声卡收到的和文件里的一模一样。开启时其他程序没有声音，系统音量合成器调不了 Cloudy 的音量；暂停后立即让出设备，停止播放几秒后也会让出"}
 	if s.Exclusive {
 		if f, open := audio.OutputFormat(); open {
 			switch {

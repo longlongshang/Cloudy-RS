@@ -40,6 +40,9 @@ type Album struct {
 	// Mark is NetEase's flags of the album; markExplicit among them. The
 	// lists of an artist's albums carry it, an album's own page often 0.
 	Mark int64 `json:"mark,omitempty"`
+	// TagArtist is the album artist a file's tags name (TPE2, ALBUMARTIST),
+	// for files only: it keeps an album of songs with guests one (#347).
+	TagArtist string `json:"tagArtist,omitempty"`
 }
 
 // markExplicit is the flag of mark NetEase sets on a song, or an album, of
@@ -501,17 +504,21 @@ func ArtistDetail(id int64) (*ArtistProfile, error) {
 }
 
 // ArtistLatestSongs returns up to limit of an artist's songs, the newest
-// first.
-func ArtistLatestSongs(id int64, limit int) ([]Track, error) {
+// first, after the first offset of them, whether more follow, and how many
+// they have in all, 0 when NetEase does not say.
+func ArtistLatestSongs(id int64, limit, offset int) ([]Track, bool, int, error) {
 	var res struct {
 		Songs []struct {
 			ID int64 `json:"id"`
 		} `json:"songs"`
+		More  bool `json:"more"`
+		Total int  `json:"total"`
 	}
-	form := url.Values{"id": {strconv.FormatInt(id, 10)}, "order": {"time"}, "limit": {strconv.Itoa(limit)}, "offset": {"0"}}
+	form := url.Values{"id": {strconv.FormatInt(id, 10)}, "order": {"time"}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
 	if err := post("/api/v1/artist/songs", form, &res); err != nil {
-		return nil, err
+		return nil, false, 0, err
 	}
+	more := len(res.Songs) > 0 && (res.More || offset+len(res.Songs) < res.Total)
 	// Some artists' songs come in the old shape (artists, album, duration)
 	// that Track doesn't read: their details have them in the new one, as
 	// the listener's privileges.
@@ -519,7 +526,8 @@ func ArtistLatestSongs(id int64, limit int) ([]Track, error) {
 	for i, s := range res.Songs {
 		ids[i] = s.ID
 	}
-	return SongDetails(ids)
+	songs, err := SongDetails(ids)
+	return songs, more, res.Total, err
 }
 
 var ErrUnavailable = errors.New("this song isn't available to stream")

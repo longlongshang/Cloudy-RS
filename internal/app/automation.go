@@ -185,6 +185,21 @@ type automationState struct {
 	Windows         []automationWindow `json:"windows"`
 	// Output is the format the audio output plays in while it is open.
 	Output *automationOutput `json:"output,omitempty"`
+	// Together is the 一起听 room the listener is in, if any.
+	Together *automationTogether `json:"together,omitempty"`
+}
+
+// automationTogether is a 一起听 room as app_state shows it.
+type automationTogether struct {
+	Room      string `json:"room"`
+	Connected bool   `json:"connected"`
+	Partner   string `json:"partner,omitempty"`
+	Unstable  bool   `json:"unstable,omitempty"`
+	PanelOpen bool   `json:"panel_open,omitempty"`
+	// TheirSong and TheirMS are where the other member was last known
+	// to be.
+	TheirSong int64 `json:"their_song,omitempty"`
+	TheirMS   int64 `json:"their_ms,omitempty"`
 }
 
 // automationOutput is the audio output's format: exclusive with the
@@ -298,6 +313,8 @@ func (a *app) automationWindow(name string) (*mygo.Window, error) {
 		w = a.miniWin
 	case "lyrics":
 		w = a.deskWin
+	case "mini-panel":
+		w = a.more.miniMore.win
 	default:
 		return nil, fmt.Errorf("unknown window %q", name)
 	}
@@ -378,6 +395,25 @@ func (a *app) automationAction(req automationRequest) error {
 			return errors.New("queue index is outside the current queue")
 		}
 		a.pl.Jump(*req.Index)
+	case "together_open":
+		a.settingsView.open = false
+		a.openTogether(a.pl.Current())
+	case "together_create":
+		if a.profile == nil || a.together.in {
+			return errors.New("together_create needs a signed-in account in no room")
+		}
+		a.togetherCreate(a.pl.Current(), 0)
+	case "together_join":
+		link, _ := req.Args["link"].(string)
+		if a.profile == nil || a.together.in || link == "" {
+			return errors.New("together_join needs a signed-in account in no room, and args.link")
+		}
+		a.togetherJoin(link)
+	case "together_leave":
+		if !a.together.in {
+			return errors.New("not in a 一起听 room")
+		}
+		a.togetherLeave()
 	case "seek":
 		if req.PositionMS == nil || *req.PositionMS < 0 || *req.PositionMS > a.pl.Duration().Milliseconds() || !a.pl.Ready() {
 			return errors.New("seek requires a ready track and a position_ms inside it")
@@ -483,11 +519,23 @@ func (a *app) automationState() automationState {
 	for _, track := range queue[:min(len(queue), 100)] {
 		out.Queue = append(out.Queue, describe(track))
 	}
+	if t := &a.together; t.in {
+		out.Together = &automationTogether{Room: t.room.ID, Connected: t.room.Connected, Unstable: t.unstable, PanelOpen: t.open,
+			TheirSong: t.them.song, TheirMS: t.them.posAt(time.Now()).Milliseconds()}
+		if m, ok := a.togetherPartner(); ok {
+			out.Together.Partner = m.Nickname
+		}
+	}
 	for _, name := range []string{"main", "mini", "lyrics"} {
 		if w, err := a.automationWindow(name); err == nil {
 			x, y := w.AutomationSize()
 			out.Windows = append(out.Windows, automationWindow{Name: name, Title: w.Title(), Width: x, Height: y, Visible: w.IsVisible(), Minimized: w.IsMinimized()})
 		}
+	}
+	// The mini window's panel, while it is open (mini_more.go).
+	if w, err := a.automationWindow("mini-panel"); err == nil {
+		x, y := w.AutomationSize()
+		out.Windows = append(out.Windows, automationWindow{Name: "mini-panel", Title: w.Title(), Width: x, Height: y, Visible: w.IsVisible(), Minimized: w.IsMinimized()})
 	}
 	return out
 }

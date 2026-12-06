@@ -9,6 +9,31 @@ import (
 	"netease-music-mygo/internal/netease"
 )
 
+// A download folder whose setting cannot be written is not switched to:
+// it would be gone again at the next launch (#295). The settings can't be
+// written here because a folder stands where their temporary file goes.
+func TestDownloadFolderKeptWhenSettingsUnsaved(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "settings.json")
+	a := testDownloadApp(t)
+	a.dl.artDir = t.TempDir()
+	a.settings.path = path
+	if err := a.settings.save(); err != nil {
+		t.Fatal(err)
+	}
+	before, gen := a.downloadFolder(), a.dl.scanGen
+	if err := os.Mkdir(path+".part", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a.setDownloadFolder(filepath.Join(t.TempDir(), "我的 Music"))
+	if a.downloadFolder() != before || a.dl.pathDraft != before || a.dl.scanGen != gen || a.toast == "" {
+		t.Fatalf("failed save: active %q, displayed %q, scan %d, message %q", a.downloadFolder(), a.dl.pathDraft, a.dl.scanGen, a.toast)
+	}
+	if got := (&app{settings: loadSettingsFrom(path)}).downloadFolder(); got != before {
+		t.Fatalf("after restart: %q, want %q", got, before)
+	}
+}
+
 // Songs queued while the download folder cannot be made are kept, to be
 // tried again once it can (#125).
 func TestDownloadsWaitForFolder(t *testing.T) {

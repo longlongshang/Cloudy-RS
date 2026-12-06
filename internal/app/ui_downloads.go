@@ -68,10 +68,9 @@ func (a *app) downloadCovers() []string {
 	return urls
 }
 
-// downloadsHeader is the page as a playlist is: its newest cover, what it
-// says, where it is kept, and what plays or reads it.
+// downloadsHeader is the page as a playlist is (listHeader): its newest
+// cover, what it says, and what plays, shows or reads it.
 func (a *app) downloadsHeader(c *ui.Context) {
-	p := a.pal
 	tracks := a.downloadTracks()
 	var total time.Duration
 	for i := range tracks {
@@ -84,60 +83,38 @@ func (a *app) downloadsHeader(c *ui.Context) {
 	if scanning, _, _ := a.scanningDownloads(); scanning {
 		meta += " · " + a.scanText(c)
 	}
-	head := ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0)
-	head.Children(func() {
-		a.headCover(c, a.downloadArtURL())
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-			// What the page is, as 歌单 and 专辑 head theirs.
-			ui.Text(c, "本地").FontSize(12).FontWeight(600).TextColor(p.accent)
-			ui.Text(c, "下载歌曲").FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(1)
-			ui.Text(c, meta).FontSize(13).TextColor(p.muted)
-			if a.downloadBatchActive() {
-				ui.Text(c, "选择歌曲，完成后在下方删除").FontSize(12.5).TextColor(p.muted).Margin(10, 0, 0, 0)
-			} else {
-				ui.Row(c).Wrap().GapX(10).GapY(8).Margin(10, 0, 0, 0).Children(func() {
-					if len(a.dl.items) > 0 {
-						if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
-							a.playList(a.downloadTracks(), false)
-						}
-						if pillButton(c.Key("shuffle"), iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Clicked() {
-							a.playList(a.downloadTracks(), true)
-						}
-					}
-					if pillButton(c.Key("open"), iconFolder, "打开文件夹", p.hover.Over(p.bg), p.text).Clicked() {
-						a.openDownloadFolder()
-					}
-					count := a.downloadQueueCount() + len(a.dl.queue.failed)
-					queueLabel := "下载队列"
-					if count > 0 {
-						queueLabel = fmt.Sprintf("下载队列 %d", count)
-					}
-					if pillButton(c.Key("queue"), iconQueue, queueLabel, p.hover.Over(p.bg), p.text).Clicked() {
-						a.openDownloadQueue()
-					}
-					// What is done seldom, as a playlist keeps its own: the
-					// row stays one line in a window of the least width.
-					more := iconButton(c.Key("more"), iconMore, 18, p.muted, "更多").Size(36, 36)
-					if more.Clicked() {
-						var groups [][]menuAction
-						if len(a.dl.items) > 0 {
-							groups = append(groups, []menuAction{{label: "批量删除", icon: iconTrash, do: a.startDownloadBatch}})
-						}
-						groups = append(groups, []menuAction{
-							{label: "更换文件夹…", icon: iconFolderSwap, do: a.pickDownloadFolder},
-							{label: "重新扫描", icon: iconReload, do: func() {
-								a.loadDownloads(true)
-								a.toast = "已重新读取下载歌曲"
-							}},
-						})
-						a.menuBelow(more, false, groups, nil)
-					}
-				})
+	h := listHead{
+		kind: "下载", title: "下载歌曲", meta: meta,
+		cover: a.downloadArtURL(), covers: a.downloadCovers(), tracks: tracks,
+		buttons: func(c *ui.Context, words bool) {
+			count := a.downloadQueueCount() + len(a.dl.queue.failed)
+			if a.countPill(c.Key("queue"), iconQueue, "下载队列", count, words).Clicked() {
+				a.openDownloadQueue()
 			}
-			a.downloadProgress(c)
-		})
-		a.coverStackURLs(c, a.downloadCovers())
-	})
+		},
+		more: func() [][]menuAction {
+			var groups [][]menuAction
+			if len(a.dl.items) > 0 {
+				groups = append(groups, []menuAction{{label: "批量删除", icon: iconTrash, do: a.startDownloadBatch}})
+			}
+			return append(groups, []menuAction{
+				{label: "打开文件夹", icon: iconFolder, do: a.openDownloadFolder},
+				{label: "更换文件夹…", icon: iconFolderSwap, do: a.pickDownloadFolder},
+				{label: "重新扫描", icon: iconReload, do: func() {
+					a.loadDownloads(true)
+					a.toast = "已重新读取下载歌曲"
+				}},
+			})
+		},
+		below: a.downloadProgress,
+	}
+	if len(a.dl.items) == 0 {
+		h.tracks = nil
+	}
+	if a.downloadBatchActive() {
+		h.hint = "选择歌曲，完成后在下方删除"
+	}
+	a.listHeader(c, h)
 }
 
 // downloadProgress shows the song arriving, how far it has come, and what

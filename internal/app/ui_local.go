@@ -58,7 +58,7 @@ func (a *app) localEmpty(c *ui.Context, title, body string) {
 				a.pickLibraryFolder()
 			}
 			if len(a.settings.LocalFolders) > 0 {
-				a.localFoldersButton(c)
+				a.localFoldersButton(c, true)
 				if pillButton(c.Key("rescan"), iconReload, "重新扫描", p.hover.Over(p.bg), p.text).Clicked() {
 					a.scanLibraryLater()
 				}
@@ -67,21 +67,14 @@ func (a *app) localEmpty(c *ui.Context, title, body string) {
 	})
 }
 
-// localHeader is the page as a playlist is: a cover of its songs, what it
-// says, and what plays it or changes its folders.
+// localHeader is the page as a playlist is (listHeader): a cover of its
+// songs, what it says, and what plays it or changes its folders.
 func (a *app) localHeader(c *ui.Context) {
-	p := a.pal
 	tracks := a.lib.tracks
 	var total time.Duration
 	var size int64
-	covers := make([]string, 0, 3)
-	seen := map[string]bool{}
 	for i := range tracks {
 		total += tracks[i].Length()
-		if url := tracks[i].Album.PicURL; url != "" && !seen[url] && len(covers) < 3 {
-			seen[url] = true
-			covers = append(covers, url)
-		}
 	}
 	for _, it := range a.lib.items {
 		size += it.Size
@@ -90,44 +83,31 @@ func (a *app) localHeader(c *ui.Context) {
 	if scanning, _, _ := a.scanningLibrary(); scanning {
 		meta += " · " + a.libraryScanText(c)
 	}
+	covers := listCovers(tracks)
 	cover := ""
 	if len(covers) > 0 {
 		cover = covers[0]
 	}
-	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
-		a.headCover(c, cover)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-			ui.Text(c, "本地").FontSize(12).FontWeight(600).TextColor(p.accent)
-			ui.Text(c, "本地音乐").FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(1)
-			ui.Text(c, meta).FontSize(13).TextColor(p.muted)
-			if a.lib.err != "" {
-				ui.Text(c, a.lib.err).FontSize(12.5).TextColor(p.accent)
-			}
-			ui.Row(c).Wrap().GapX(10).GapY(8).Margin(10, 0, 0, 0).Children(func() {
-				if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
-					a.playList(a.lib.tracks, false)
-				}
-				if pillButton(c.Key("shuffle"), iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Clicked() {
-					a.playList(a.lib.tracks, true)
-				}
-				if pillButton(c.Key("add"), iconPlus, "添加文件夹", p.hover.Over(p.bg), p.text).Clicked() {
-					a.pickLibraryFolder()
-				}
-				a.localFoldersButton(c)
-				if iconButton(c.Key("rescan"), iconReload, 16, p.muted, "重新扫描").Size(36, 36).Clicked() {
+	a.listHeader(c, listHead{
+		kind: "本地", title: "本地音乐", meta: meta, warn: a.lib.err,
+		cover: cover, covers: covers, tracks: tracks,
+		buttons: func(c *ui.Context, words bool) { a.localFoldersButton(c, words) },
+		more: func() [][]menuAction {
+			return [][]menuAction{{
+				{label: "添加文件夹…", icon: iconPlus, do: a.pickLibraryFolder},
+				{label: "重新扫描", icon: iconReload, do: func() {
 					a.scanLibraryLater()
 					a.toast = "正在重新读取本地音乐"
-				}
-			})
-		})
-		a.coverStackURLs(c, covers)
+				}},
+			}}
+		},
 	})
 }
 
 // localFoldersButton lists the library's folders, each to open or take out.
-func (a *app) localFoldersButton(c *ui.Context) {
-	p := a.pal
-	b := pillButton(c.Key("folders"), iconFolder, fmt.Sprintf("文件夹 %d", len(a.settings.LocalFolders)), p.hover.Over(p.bg), p.text)
+// words leaves it its words, as the buttons beside it.
+func (a *app) localFoldersButton(c *ui.Context, words bool) {
+	b := a.wordPill(c.Key("folders"), iconFolder, fmt.Sprintf("文件夹 %d", len(a.settings.LocalFolders)), words)
 	if !b.Clicked() {
 		return
 	}

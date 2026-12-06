@@ -87,11 +87,18 @@ func next(t *testing.T, ch chan func()) {
 	}
 }
 
-// Pausing fades out before the music stops; playing again fades it in.
+// Pausing fades out before the music stops, and gives the device back (an
+// exclusive one at once, #300); playing again fades it in.
 func TestPauseFades(t *testing.T) {
+	yields := 0
+	yieldOutput = func() { yields++ }
+	defer func() { yieldOutput = audio.Yield }()
 	ch, p := posted()
 	defer p.out.Close()
 	p.TogglePlay()
+	if yields != 0 {
+		t.Error("gave the device back before fading out")
+	}
 	if p.Playing() || !p.out.Playing() {
 		t.Fatal("paused at once, or not at all")
 	}
@@ -101,6 +108,9 @@ func TestPauseFades(t *testing.T) {
 	}
 	if !p.fade.silent() {
 		t.Error("faded out to something")
+	}
+	if yields != 1 {
+		t.Errorf("paused, gave the device back %d times, want 1", yields)
 	}
 	p.TogglePlay()
 	if !p.Playing() || !p.out.Playing() {

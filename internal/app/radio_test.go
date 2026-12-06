@@ -71,6 +71,56 @@ func TestExitHeartMode(t *testing.T) {
 	}
 }
 
+// #235: in heart mode, a song picked in the liked songs goes on in heart
+// mode from that song, rather than heart mode ending; one picked in another
+// list ends it, as playing anything else does.
+func TestHeartModePickInLikedSongs(t *testing.T) {
+	type ask struct{ id, start, pid int64 }
+	asked := make(chan ask, 4)
+	old := heartMode
+	heartMode = func(id, start, pid int64) ([]netease.Track, error) {
+		asked <- ask{id, start, pid}
+		return nil, nil
+	}
+	defer func() { heartMode = old }()
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &netease.Profile{UserID: 1, Nickname: "听众"}
+	liked := &netease.Playlist{ID: 9, SpecialType: 5, Tracks: []netease.Track{{ID: 1, Name: "晚风"}, {ID: 2, Name: "夏夜"}, {ID: 3, Name: "海边"}}}
+	a.mine = []netease.Playlist{*liked}
+	a.playlists = map[int64]*netease.Playlist{9: liked}
+	a.pl.Cue([]netease.Track{{ID: 1, Name: "晚风"}, {ID: 50, Name: "推荐的歌"}})
+	a.pl.AttachRadio(heartRadio, func(func([]netease.Track)) {})
+	a.route = route{page: pagePlaylist, id: 9}
+
+	a.playPicked(liked.Tracks, 2)
+	if a.pl.Radio() != heartRadio || a.pl.Current() == nil || a.pl.Current().ID != 3 {
+		t.Fatalf("radio %q, current %v", a.pl.Radio(), a.pl.Current())
+	}
+	select {
+	case got := <-asked:
+		if got != (ask{3, 3, 9}) {
+			t.Errorf("heart mode asked %+v, want from the song picked", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("heart mode asked for no songs like the one picked")
+	}
+
+	other := []netease.Track{{ID: 7, Name: "别的歌单"}, {ID: 8, Name: "也是"}}
+	a.route = route{page: pagePlaylist, id: 20}
+	a.playPicked(other, 1)
+	if a.pl.Radio() != "" || a.pl.Current().ID != 8 || len(a.pl.Queue()) != 2 {
+		t.Fatalf("another list: radio %q, current %v, queue %d", a.pl.Radio(), a.pl.Current(), len(a.pl.Queue()))
+	}
+
+	// Heart mode off, the liked songs play as a list, as before.
+	a.route = route{page: pagePlaylist, id: 9}
+	a.playPicked(liked.Tracks, 1)
+	if a.pl.Radio() != "" || len(a.pl.Queue()) != 3 || a.pl.Current().ID != 2 {
+		t.Fatalf("heart mode off: radio %q, queue %d", a.pl.Radio(), len(a.pl.Queue()))
+	}
+}
+
 // The cover behind the current song is the one Next plays, even after shuffling.
 func TestFMNextCoverFollowsPlayback(t *testing.T) {
 	a := newTestApp()

@@ -110,6 +110,67 @@ func TestPlaylistBatchInPage(t *testing.T) {
 	}
 }
 
+// A Shift-click chooses every song from the one last clicked to it, either
+// way up the list, and takes the state of the first: from a song unchosen it
+// unchooses them.
+func TestPlaylistBatchShiftRange(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &netease.Profile{UserID: 1}
+	names := []string{"一", "二", "三", "四", "五", "六"}
+	pl := &netease.Playlist{ID: 42, Name: "热歌榜", TrackCount: len(names)}
+	for i, n := range names {
+		pl.Tracks = append(pl.Tracks, netease.Track{ID: int64(i + 1), Name: n})
+	}
+	pl.Creator.UserID = 99
+	a.playlists[42] = pl
+	a.route = route{page: pagePlaylist, id: 42}
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	a.startBatch(pl)
+	settle(tt)
+	click := func(mods ui.Modifiers, name string) {
+		t.Helper()
+		if err := tt.ClickWith(mods, name); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	chosen := func() string {
+		var s string
+		for _, tr := range pl.Tracks {
+			if a.batch.selected[tr.ID] {
+				s += tr.Name
+			}
+		}
+		return s
+	}
+	click(0, "二")
+	click(ui.Shift, "五")
+	if got := chosen(); got != "二三四五" {
+		t.Fatalf("shift down: chosen %q", got)
+	}
+	// The anchor stays: a second Shift-click above it chooses from it up.
+	click(ui.Shift, "一")
+	if got := chosen(); got != "一二三四五" {
+		t.Fatalf("shift up: chosen %q", got)
+	}
+	// From a song unchosen, the range is unchosen.
+	click(0, "三")
+	click(ui.Shift, "四")
+	if got := chosen(); got != "一二五" {
+		t.Fatalf("shift unchoose: chosen %q", got)
+	}
+	// Without an anchor, Shift-click chooses the song alone.
+	a.cancelBatch()
+	a.startBatch(pl)
+	settle(tt)
+	click(ui.Shift, "六")
+	if got := chosen(); got != "六" {
+		t.Fatalf("shift without anchor: chosen %q", got)
+	}
+}
+
 // Choosing songs in the playlist and then Download downloads just those.
 func TestPlaylistBatchInlineDownload(t *testing.T) {
 	a := testDownloadApp(t)

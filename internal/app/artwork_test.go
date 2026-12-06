@@ -1,11 +1,45 @@
 package app
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"os"
 	"runtime"
 	"testing"
 	"time"
 )
+
+// Sampling a translucent cover must give the same colors with or without
+// the decoder's allocation-free pixel accessor.
+func TestShrinkSamePixels(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(4, 7, 185, 199))
+	for y := img.Rect.Min.Y; y < img.Rect.Max.Y; y++ {
+		for x := img.Rect.Min.X; x < img.Rect.Max.X; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: uint8(x), G: uint8(y), B: uint8(x + y), A: uint8(x * y)})
+		}
+	}
+	if !bytes.Equal(shrink(img, 24).Pix, shrink(struct{ image.Image }{img}, 24).Pix) {
+		t.Fatal("cover samples differ")
+	}
+}
+
+// A local cover already small enough stays byte-for-byte intact, and a
+// larger one still scales to the requested size, keeping its proportions.
+func TestLocalThumbnailSize(t *testing.T) {
+	var data bytes.Buffer
+	if err := jpeg.Encode(&data, image.NewRGBA(image.Rect(0, 0, 150, 210)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := thumbnail(data.Bytes(), 210); !bytes.Equal(got, data.Bytes()) {
+		t.Fatal("re-encoded a cover that already fits")
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(thumbnail(data.Bytes(), 105)))
+	if err != nil || cfg.Width != 75 || cfg.Height != 105 {
+		t.Fatalf("resized cover: %+v, %v", cfg, err)
+	}
+}
 
 // An animated WebP cover, as some playlists have, shows its first frame,
 // in the bitmap too, which decodes its data again once it drops its pixels.

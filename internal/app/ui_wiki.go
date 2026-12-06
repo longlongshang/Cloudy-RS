@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -208,13 +209,22 @@ func (a *app) wikiPane(c *ui.Context, tr *netease.Track) {
 	})
 }
 
+// wikiCoverPx is the size the wiki's cards ask their covers at, whatever
+// their width: a size of their own for each width had them load anew, and
+// show blank meanwhile, each time the pane changed width (#201).
+const wikiCoverPx = 300
+
 // wikiGrid is how many cards go in a row of the wiki pane width wide, and
 // how wide each is: those of songs and playlists, a cover and two lines.
+// Each is a whole DIP wide, rounded down: the layout puts the cards on whole
+// pixels, a fraction wider each, and a row that came out wider than the pane
+// wrapped its last card under the others. Dragging the window's edge, the
+// cards jumped between that and the rows they were meant to be in (#201).
 func wikiGrid(width float32) (int, float32) {
 	const gap, pad = 10, 2*12 + 8
 	inner := max(200, width-pad)
 	cols := max(2, min(6, int((inner+gap)/(130+gap))))
-	return cols, (inner - gap*float32(cols-1)) / float32(cols)
+	return cols, float32(math.Floor(float64((inner - gap*float32(cols-1)) / float32(cols))))
 }
 
 // wikiTile is a moment of the listener's history, as a small card: what it
@@ -363,7 +373,7 @@ func (a *app) wikiSong(c *ui.Context, s netease.WikiSong, opening bool, width fl
 	card.Children(func() {
 		ui.Box(c.Key("art")).Width(width).Height(width).Children(func() {
 			if s.CoverURL != "" {
-				a.cover(c, s.CoverURL, int(min(300, width*2)), width, 14)
+				a.cover(c, s.CoverURL, wikiCoverPx, width, 14)
 			} else {
 				ui.Column(c).Width(width).Height(width).Radius(14).Background(white.Alpha(0.08)).Center().Children(func() {
 					ui.Icon(c, iconNote).Size(width*0.28, width*0.28).TextColor(white.Alpha(0.35))
@@ -417,7 +427,7 @@ func (a *app) wikiPlaylist(c *ui.Context, p netease.WikiPlaylist, width float32)
 	card := ui.ButtonBase(c).Width(width).Column().Gap(6).Padding(0, 0, 4, 0).FocusRing(false).Label("打开歌单 " + p.Name).Tooltip(p.Name)
 	hot := card.Hovered()
 	card.Children(func() {
-		art := a.cover(c, p.CoverURL, int(min(300, width*2)), width, 14)
+		art := a.cover(c, p.CoverURL, wikiCoverPx, width, 14)
 		if hot {
 			art.Opacity(0.85)
 		}

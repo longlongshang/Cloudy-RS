@@ -166,6 +166,50 @@ func TestCheckedUpdates(t *testing.T) {
 	}
 }
 
+// The listener checking while the app's own check runs takes it over: with
+// updates installed without asking, what it finds is still offered first
+// (#129), as any check they asked for is.
+func TestManualCheckTakesOverAutoCheck(t *testing.T) {
+	release := make(chan struct{})
+	installed := make(chan struct{}, 1)
+	check, install := checkUpdate, installUpdate
+	checkUpdate = func(context.Context) (*mygo.Update, error) {
+		<-release
+		return &mygo.Update{Version: "9.9.9"}, nil
+	}
+	installUpdate = func(*mygo.Update, func(int64, int64)) error {
+		select {
+		case installed <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	defer func() { checkUpdate, installUpdate = check, install }()
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.UpdateInstall = true
+	a.startCheck(true)
+	if !a.update.checking || !a.update.auto {
+		t.Fatalf("the app's own check did not start: %+v", a.update)
+	}
+	a.startCheck(false)
+	if a.update.auto || !a.update.open {
+		t.Fatalf("the listener's check did not take it over: %+v", a.update)
+	}
+	// What the check found lands (a.post runs nothing without a window).
+	close(release)
+	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
+	select {
+	case <-installed:
+		t.Fatal("installed the update without asking, the listener having checked")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if a.update.up == nil || !a.update.open || a.update.downloading {
+		t.Errorf("the update is not offered: %+v", a.update)
+	}
+}
+
 // With NM_FRAMES set, saves the update pane in its states, in the light and
 // the dark, for looking at them.
 func TestUpdatePaneFrames(t *testing.T) {

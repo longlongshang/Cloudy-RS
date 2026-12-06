@@ -22,6 +22,8 @@ func newTestApp() *app {
 	}
 	a.art = newArtCache(func(func()) {})
 	albumCounts = func(int64) (netease.Counts, error) { return netease.Counts{}, os.ErrNotExist }
+	// No chorus is asked of NetEase.
+	songChoruses = func([]int64) (map[int64]netease.Chorus, error) { return nil, os.ErrNotExist }
 	a.pl = player.New(func(func()) {})
 	a.pl.SetVolume(0.5)
 	tagDownload = func(download.Item) bool { return true }

@@ -335,7 +335,7 @@ func (a *app) settingsLyricsPage(k *settingsKit) {
 			})
 		})
 		k.sub("字号", "", s.DeskLyrics, func() {
-			labels, values := scaleChoices(70, 130)
+			labels, values := scaleChoices(int(deskScaleMin*100), int(deskScaleMax*100))
 			k.choose("desk-scale", "桌面歌词字号", scaleLabel(s.DeskScale), labels, func(i int) {
 				s.DeskScale = values[i]
 				a.changed()
@@ -451,6 +451,7 @@ func (a *app) materialGroup(k *settingsKit) {
 			}
 			a.changed()
 		})
+		a.pageImageRows(k)
 		open := sv.materialOpen
 		k.opens("material-custom", "自定义材质", "自定义", "分别设置侧栏、主界面、播放栏和弹窗", open, func() {
 			sv.materialOpen = !open
@@ -569,7 +570,7 @@ func (a *app) materialGroup(k *settingsKit) {
 			// Where Windows's transparency effects are off, the glass chosen
 			// above is solid: said, with the way to keep it (#69).
 			if a.sysOpaque || s.IgnoreSystemTransparency || k.searching {
-				k.sub("无视系统透明效果设置", "Windows 关闭了透明效果时，玻璃会改用不透明底色；打开后仍按上面的设置显示玻璃", true, func() {
+				k.sub("无视系统透明效果设置", onSystem("", "关闭了透明效果时，玻璃会改用不透明底色；打开后仍按上面的设置显示玻璃"), true, func() {
 					k.toggle("ignore-system-transparency", "无视系统透明效果设置", &s.IgnoreSystemTransparency, false, nil)
 				})
 			}
@@ -635,7 +636,7 @@ func (a *app) settingsAppearancePage(k *settingsKit) {
 		// Only where the desktop asks for less motion, or it was turned on:
 		// elsewhere it changes nothing (PR #28).
 		if s.IgnoreSystemMotion || c.Preferences().ReduceMotion || k.searching {
-			k.row("无视系统动效设置", "Windows 关闭了动画效果时，仍按上面的设置播放动画", func() {
+			k.row("无视系统动效设置", onSystem("", "关闭了动画效果时，仍按上面的设置播放动画"), func() {
 				k.toggle("ignore-system-motion", "无视系统动效设置", &s.IgnoreSystemMotion, false, nil)
 			})
 		}
@@ -679,7 +680,10 @@ func (a *app) settingsHomePage(k *settingsKit) {
 			}
 		})
 		k.row("列出全部歌单", "关闭时每组只列出前 8 个，其余在「我的主页」里", func() {
-			k.toggle("sidebar-all", "侧边栏列出全部歌单", &s.SidebarAll, false, nil)
+			k.toggle("sidebar-all", "侧边栏列出全部歌单", &s.SidebarAll, false, func() { a.mineSidebar.expanded = nil })
+		})
+		k.row("歌单按最近播放排序", "「我喜欢的音乐」固定在最前，其余按在这台电脑上最近播放的先后排列；打开时不能拖动调整顺序", func() {
+			k.toggle("sidebar-recent", "侧边栏歌单按最近播放排序", &s.SidebarRecent, false, nil)
 		})
 	})
 }
@@ -710,7 +714,7 @@ func (k *settingsKit) rowOpening(o *rowOpens) ui.Element {
 		return ui.Row(k.c)
 	}
 	row := ui.Row(k.c.Key(o.key)).Role(ui.RoleDisclosure).Label(o.name).Expanded(o.open).FocusRing(false)
-	o.hovered = row.Hovered()
+	o.hovered, o.at = row.Hovered(), row.Bounds()
 	if row.Clicked() {
 		o.toggle()
 	}

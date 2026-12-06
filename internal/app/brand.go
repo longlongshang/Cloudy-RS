@@ -145,11 +145,20 @@ func splashTime(gone time.Duration) time.Duration {
 	return gone - splashHold
 }
 
+// splashCenter is where the icon stands in the window r: its middle, a
+// little up for the name under it.
+func splashCenter(r ui.Rect) (x, y float32) {
+	return r.X + r.W/2, r.Y + r.H/2 - 22
+}
+
 // drawSplash paints the start at t ms.
 func (a *app) drawSplash(p *ui.Painter, r ui.Rect, t float32, bg ui.Color, dark bool) {
 	S := float32(splashTile)
 	side := a.sideWidth(r.W)
-	cx, cy := r.X+side+(r.W-side)/2, r.Y+r.H/2-22
+	// In the middle of the window, as the veil covers all of it, the
+	// sidebar too (#249: in the middle of the page beside it, it looked
+	// off to the right).
+	cx, cy := splashCenter(r)
 	span := func(from, to float32) float32 { return clamp01((t - from) / (to - from)) }
 	out3 := func(x float32) float32 { return 1 - (1-x)*(1-x)*(1-x) }
 	inOut3 := func(x float32) float32 {
@@ -248,7 +257,8 @@ func (a *app) drawSplash(p *ui.Painter, r ui.Rect, t float32, bg ui.Color, dark 
 			ink = ui.RGBA(242, 242, 244, .86*name)
 		}
 		const size = 17
-		p.Text(cx-30, cy+S*.5+28+8*(1-out3(span(60, 200))), "Cloudy", size, ink)
+		w, _ := p.MeasureText(0, ui.Span{Text: "Cloudy", Size: size})
+		p.Text(cx-w/2, cy+S*.5+28+8*(1-out3(span(60, 200))), "Cloudy", size, ink)
 	}
 
 	// Landing: a soft ring out of the bar's cover.

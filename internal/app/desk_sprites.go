@@ -82,7 +82,7 @@ func deskShowing(sprites []deskSprite, shows func(deskSprite) float32) []deskSpr
 		if k <= 0.02 {
 			continue
 		}
-		s.color = s.color.Alpha(float32(s.color.A) / 255 * k)
+		s.color = s.color.Alpha(k) // as deskFaded shows it in the window
 		out = append(out, s)
 	}
 	return out

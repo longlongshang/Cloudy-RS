@@ -370,7 +370,7 @@ func (a *app) addAllMenu(b ui.Element, onDark bool, tracks []netease.Track) {
 	for i := range a.mine {
 		if pl := &a.mine[i]; pl.SpecialType != 5 {
 			id := pl.ID
-			to = append(to, menuAction{label: pl.Name, icon: iconNote, do: func() { a.addAllTo(id, tracks) }})
+			to = append(to, menuAction{label: pl.Name, icon: iconNote, pictured: true, cover: pl.Cover(), key: menuPlaylist(id), do: func() { a.addAllTo(id, tracks) }})
 		}
 	}
 	groups := [][]menuAction{{{label: "新建歌单…", icon: iconPlus, do: func() { a.newPlaylistOf(tracks) }}}}
@@ -420,7 +420,7 @@ func (a *app) playlistActions(tr *netease.Track, pid int64) []menuAction {
 	var to []menuAction
 	for i := range a.mine {
 		if pl := &a.mine[i]; pl.SpecialType != 5 && pl.ID != pid {
-			to = append(to, menuAction{label: pl.Name, icon: iconNote, do: func() { a.addTo(pl.ID, tr) }})
+			to = append(to, menuAction{label: pl.Name, icon: iconNote, pictured: true, cover: pl.Cover(), key: menuPlaylist(pl.ID), do: func() { a.addTo(pl.ID, tr) }})
 		}
 	}
 	sub := [][]menuAction{{{label: "新建歌单…", icon: iconPlus, do: func() { a.newPlaylist(tr) }}}}

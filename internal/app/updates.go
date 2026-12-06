@@ -93,6 +93,11 @@ func (a *app) startCheck(auto bool) {
 	// it again fails, its files in use. The pane says to restart.
 	if u.checking || u.downloading || u.ready {
 		if !auto {
+			// The listener asking while the app's own check runs takes it
+			// over: what it finds is offered, not installed unasked (#129).
+			if u.checking {
+				u.auto = false
+			}
 			u.open = true
 			a.redraw()
 		}

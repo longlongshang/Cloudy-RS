@@ -52,5 +52,5 @@ body:
     id: logs
     attributes:
       label: 日志（可选）
-      description: 崩溃或报错时，请贴上相关日志
+      description: 闪退时请贴上 crash.log 的最后一段（设置 → 关于 → 诊断日志 → 在文件夹中显示），登录问题贴 netease.log
       render: text

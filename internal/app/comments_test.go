@@ -116,3 +116,73 @@ func TestLikeComment(t *testing.T) {
 		}
 	}
 }
+
+// The comments' drawer comes out over the lyrics only: over another pane
+// it goes, and it comes back with the lyrics; its button there brings the
+// lyrics with it (the owner, 2026-12-01: it stayed out over the queue).
+func TestCommentsDrawerOnlyOverLyrics(t *testing.T) {
+	a, tt, _ := coverApp(t)
+	a.comments = commentState{track: 2, loaded: true, total: 3}
+	a.npComments, a.npPane = true, paneLyrics
+	tt.Advance(time.Second)
+	tt.Frame()
+	if _, ok := tt.Find("收起评论"); !ok {
+		t.Fatal("the drawer is not out over the lyrics")
+	}
+	a.npPane = paneQueue
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.npCommentsOut() || a.npDrawer > 0.01 {
+		t.Errorf("over the queue the drawer is out (%.2f)", a.npDrawer)
+	}
+	a.npPane = paneLyrics
+	if !a.npCommentsOut() {
+		t.Error("back on the lyrics, the drawer stays away")
+	}
+	a.npComments, a.npPane = false, paneStage
+	a.openNpComments()
+	if a.npPane != paneLyrics || !a.npCommentsOut() {
+		t.Errorf("opened from 律动: pane %d, out %v", a.npPane, a.npCommentsOut())
+	}
+	if a.settings.LyricsStage {
+		t.Error("opening the comments chose the lyrics over 律动 for good")
+	}
+}
+
+// The drawer shows the best comments, or, chosen, the latest; a thread
+// with no best ones shows the latest without a choice, and a comment
+// written shows among the latest.
+func TestCommentsBestOrLatest(t *testing.T) {
+	a, tt, _ := coverApp(t)
+	best := netease.Comment{ID: 8, Content: "精彩的一条"}
+	best.User.Nickname = "甲"
+	late := netease.Comment{ID: 9, Content: "刚写的一条"}
+	late.User.Nickname = "乙"
+	a.comments = commentState{track: 2, thread: "R_SO_4_2", loaded: true, total: 2,
+		hot: []netease.Comment{best}, latest: []netease.Comment{late}}
+	a.npComments = true
+	tt.Advance(time.Second)
+	tt.Frame()
+	if _, ok := tt.Find("精彩的一条"); !ok {
+		t.Fatal("the best do not show first")
+	}
+	if _, ok := tt.Find("刚写的一条"); ok {
+		t.Error("the latest show among the best")
+	}
+	if err := tt.Click("最新"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if _, ok := tt.Find("刚写的一条"); !ok {
+		t.Fatal("最新 does not show the latest")
+	}
+	if _, ok := tt.Find("精彩的一条"); ok {
+		t.Error("the best show among the latest")
+	}
+
+	none := commentState{loaded: true, latest: []netease.Comment{late}}
+	if !none.showsNewest() || none.choosable() {
+		t.Error("a thread without best comments offers a choice")
+	}
+}

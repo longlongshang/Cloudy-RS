@@ -33,6 +33,7 @@ type dsdStream struct {
 	at            int64 // the byte of each channel r reads next
 	pos           int64 // the frame Read returns next
 	pend          []float32
+	readErr       error
 	spec          *spectrum
 	drop          func()
 	once          sync.Once
@@ -42,135 +43,275 @@ type dsdStream struct {
 // shapes above the band, which would otherwise alias down into it.
 const dsdCutoff = 24000
 
+const (
+	maxDSDRate  = 49152000 // DSD1024 in the 48 kHz family
+	maxDSFBlock = 64 << 10 // retain support for bounded, nonstandard block sizes
+	maxDFFProp  = 1 << 20
+)
+
+var errDSDChunkRange = errors.New("dsd: chunk exceeds its container")
+
 // dsdHeader is what a DSD file says of its sound.
 type dsdHeader struct {
-	rate, channels int
+	rate, channels uint32
 	samples        int64 // DSD samples of each channel
 	start, length  int64
-	block          int
+	block          uint32
 	lsbFirst       bool
 }
 
-// readDSF reads a DSF's chunks: "DSD ", "fmt " and "data".
-func readDSFHeader(dl *download) (dsdHeader, error) {
-	if dl.waitFor(92) < 92 {
-		return dsdHeader{}, io.ErrUnexpectedEOF
+// dsdChunkEnd checks the payload and any alignment byte before adding either.
+func dsdChunkEnd(start, limit int64, size uint64, padded bool) (int64, error) {
+	if start < 0 || start > limit || size > uint64(limit-start) {
+		return 0, errDSDChunkRange
 	}
-	b := dl.peek(0, 92)
+	end := start + int64(size)
+	if padded && size&1 != 0 {
+		if end == limit {
+			return 0, errDSDChunkRange
+		}
+		end++
+	}
+	return end, nil
+}
+
+func dsdFileLimit(dl *download) int64 {
+	if size := dl.totalSize(); size > 0 {
+		return size
+	}
+	return math.MaxInt64
+}
+
+func readDSDFull(r io.Reader, b []byte) error {
+	_, err := io.ReadFull(r, b)
+	if err == io.EOF {
+		return io.ErrUnexpectedEOF
+	}
+	return err
+}
+
+func readDSDAt(dl *download, off int64, b []byte) error {
+	return readDSDFull(&downloadReader{d: dl, pos: off}, b)
+}
+
+// readDSFHeader reads the "DSD ", "fmt " and "data" chunk headers.
+func readDSFHeader(dl *download) (dsdHeader, error) {
+	const dsdSize, minFmtSize, dataHeaderSize = 28, 52, 12
+	var b [dsdSize + minFmtSize]byte
+	if err := readDSDAt(dl, 0, b[:]); err != nil {
+		return dsdHeader{}, err
+	}
 	le := binary.LittleEndian
-	if string(b[:4]) != "DSD " || string(b[28:32]) != "fmt " {
+	if string(b[:4]) != "DSD " || le.Uint64(b[4:12]) != dsdSize || string(b[28:32]) != "fmt " {
 		return dsdHeader{}, errors.New("dsd: not a DSF file")
 	}
-	fmtSize := int64(le.Uint64(b[32:40]))
+	limit, err := dsdChunkEnd(0, dsdFileLimit(dl), le.Uint64(b[12:20]), false)
+	if err != nil {
+		return dsdHeader{}, err
+	}
+	if metadata := le.Uint64(b[20:28]); metadata != 0 {
+		limit, err = dsdChunkEnd(0, limit, metadata, false)
+		if err != nil {
+			return dsdHeader{}, err
+		}
+	}
+	fmtSize := le.Uint64(b[32:40])
+	if fmtSize < minFmtSize {
+		return dsdHeader{}, errors.New("dsd: short DSF format chunk")
+	}
+	data, err := dsdChunkEnd(dsdSize, limit, fmtSize, false)
+	if err != nil {
+		return dsdHeader{}, err
+	}
+	start, err := dsdChunkEnd(data, limit, dataHeaderSize, false)
+	if err != nil {
+		return dsdHeader{}, err
+	}
+	samples, bitOrder := le.Uint64(b[64:72]), le.Uint32(b[60:64])
+	if samples > math.MaxInt64 || (bitOrder != 1 && bitOrder != 8) {
+		return dsdHeader{}, errors.New("dsd: invalid DSF sample format")
+	}
 	h := dsdHeader{
-		channels: int(le.Uint32(b[52:56])),
-		rate:     int(le.Uint32(b[56:60])),
-		samples:  int64(le.Uint64(b[64:72])),
-		block:    int(le.Uint32(b[72:76])),
-		lsbFirst: le.Uint32(b[60:64]) == 1,
+		channels: le.Uint32(b[52:56]),
+		rate:     le.Uint32(b[56:60]),
+		samples:  int64(samples),
+		block:    le.Uint32(b[72:76]),
+		lsbFirst: bitOrder == 1,
 	}
 	if le.Uint32(b[44:48]) != 0 {
 		return dsdHeader{}, errors.New("dsd: not raw DSD")
 	}
-	data := 28 + fmtSize
-	if dl.waitFor(data+12) < data+12 {
-		return dsdHeader{}, io.ErrUnexpectedEOF
+	var d [dataHeaderSize]byte
+	if err := readDSDAt(dl, data, d[:]); err != nil {
+		return dsdHeader{}, err
 	}
-	d := dl.peek(data, 12)
-	if string(d[:4]) != "data" {
-		return dsdHeader{}, errors.New("dsd: no data chunk")
+	dataSize := le.Uint64(d[4:12])
+	if string(d[:4]) != "data" || dataSize < dataHeaderSize {
+		return dsdHeader{}, errors.New("dsd: invalid DSF data chunk")
 	}
-	h.start, h.length = data+12, int64(le.Uint64(d[4:12]))-12
-	if h.block <= 0 {
-		h.block = 4096
+	end, err := dsdChunkEnd(data, limit, dataSize, false)
+	if err != nil {
+		return dsdHeader{}, err
 	}
+	h.start, h.length = start, end-start
 	return h, nil
 }
 
 // readDFFHeader reads a DSDIFF's chunks: its properties, then its sound.
 func readDFFHeader(dl *download) (dsdHeader, error) {
 	be := binary.BigEndian
-	if dl.waitFor(16) < 16 {
-		return dsdHeader{}, io.ErrUnexpectedEOF
+	var b [16]byte
+	if err := readDSDAt(dl, 0, b[:]); err != nil {
+		return dsdHeader{}, err
 	}
-	if b := dl.peek(0, 16); string(b[:4]) != "FRM8" || string(b[12:16]) != "DSD " {
+	if string(b[:4]) != "FRM8" || string(b[12:16]) != "DSD " {
 		return dsdHeader{}, errors.New("dsd: not a DSDIFF file")
 	}
+	limit, err := dsdChunkEnd(12, dsdFileLimit(dl), be.Uint64(b[4:12]), false)
+	if err != nil {
+		return dsdHeader{}, err
+	}
 	h := dsdHeader{channels: 2}
-	for off := int64(16); ; {
-		if dl.waitFor(off+12) < off+12 {
-			return dsdHeader{}, io.ErrUnexpectedEOF
+	var c [12]byte
+	for off := int64(16); limit-off >= 12; {
+		if err := readDSDAt(dl, off, c[:]); err != nil {
+			return dsdHeader{}, err
 		}
-		c := dl.peek(off, 12)
-		id, n := string(c[:4]), int64(be.Uint64(c[4:12]))
+		n := be.Uint64(c[4:12])
 		body := off + 12
-		switch id {
+		next, err := dsdChunkEnd(body, limit, n, true)
+		if err != nil {
+			return dsdHeader{}, err
+		}
+		switch string(c[:4]) {
 		case "PROP":
-			if n > 1<<20 || dl.waitFor(body+n) < body+n {
-				return dsdHeader{}, io.ErrUnexpectedEOF
+			if n < 4 || n > maxDFFProp {
+				return dsdHeader{}, errors.New("dsd: invalid DSDIFF property size")
 			}
-			p := dl.peek(body, int(n))
-			for i := 4; i+12 <= len(p); {
-				sid, sn := string(p[i:i+4]), int(be.Uint64(p[i+4:i+12]))
-				if i+12+sn > len(p) {
-					break
-				}
-				v := p[i+12 : i+12+sn]
-				switch sid {
-				case "FS  ":
-					if len(v) >= 4 {
-						h.rate = int(be.Uint32(v))
-					}
-				case "CHNL":
-					if len(v) >= 2 {
-						h.channels = int(be.Uint16(v))
-					}
-				case "CMPR":
-					if len(v) >= 4 && string(v[:4]) != "DSD " {
-						return dsdHeader{}, errors.New("dsd: compressed (DST) DSDIFF")
-					}
-				}
-				i += 12 + sn + sn&1
+			p := make([]byte, int(n))
+			if err := readDSDAt(dl, body, p); err != nil {
+				return dsdHeader{}, err
+			}
+			if err := readDFFProperties(&h, p); err != nil {
+				return dsdHeader{}, err
 			}
 		case "DSD ":
-			h.start, h.length = body, n
-			h.samples = n * 8 / int64(max(h.channels, 1))
+			h.start, h.length = body, int64(n)
 			return h, nil
+		case "DST ":
+			return dsdHeader{}, errors.New("dsd: compressed (DST) DSDIFF")
 		}
-		off = body + n + n&1
+		off = next
 	}
+	return dsdHeader{}, errors.New("dsd: no DSDIFF sound data")
 }
 
-func openDSDStream(dl *download) (*dsdStream, error) {
-	var h dsdHeader
-	var err error
-	if dl.waitFor(4) >= 4 && string(dl.peek(0, 4)) == "FRM8" {
-		h, err = readDFFHeader(dl)
-	} else {
-		h, err = readDSFHeader(dl)
+func readDFFProperties(h *dsdHeader, p []byte) error {
+	if len(p) < 4 || string(p[:4]) != "SND " {
+		return errors.New("dsd: invalid DSDIFF property type")
 	}
-	dsf := err == nil && h.block > 0
-	if err != nil {
-		return nil, err
+	be := binary.BigEndian
+	for off, limit := int64(4), int64(len(p)); off < limit; {
+		if limit-off < 12 {
+			return errDSDChunkRange
+		}
+		body := off + 12
+		n := be.Uint64(p[off+4 : body])
+		next, err := dsdChunkEnd(body, limit, n, true)
+		if err != nil {
+			return err
+		}
+		v := p[body : body+int64(n)]
+		switch string(p[off : off+4]) {
+		case "FS  ":
+			if len(v) < 4 {
+				return errors.New("dsd: short DSDIFF sample rate")
+			}
+			h.rate = be.Uint32(v)
+		case "CHNL":
+			if len(v) < 2 {
+				return errors.New("dsd: short DSDIFF channel count")
+			}
+			h.channels = uint32(be.Uint16(v))
+			if len(v) < 2+4*int(h.channels) {
+				return errors.New("dsd: short DSDIFF channel list")
+			}
+		case "CMPR":
+			if len(v) < 4 {
+				return errors.New("dsd: short DSDIFF compression type")
+			}
+			if string(v[:4]) != "DSD " {
+				return errors.New("dsd: compressed (DST) DSDIFF")
+			}
+		}
+		off = next
 	}
-	if h.channels <= 0 || h.channels > 8 || h.rate < 2822400/2 {
-		return nil, errors.New("dsd: unexpected format")
+	return nil
+}
+
+// pcmFormat validates the decoded layout before sizing the filter or sound buffers.
+func (h dsdHeader) pcmFormat(dsf bool) (out, step int, frames int64, err error) {
+	if h.channels == 0 || h.channels > 8 || h.length <= 0 {
+		return 0, 0, 0, errors.New("dsd: unexpected format")
+	}
+	if h.rate < 2822400/2 || h.rate > maxDSDRate {
+		return 0, 0, 0, errors.New("dsd: unexpected rate")
 	}
 	// 88.2 kHz from the 44.1 family, 96 from the 48.
-	out := 88200
+	out = 88200
 	if h.rate%88200 != 0 {
 		out = 96000
 	}
-	bits := h.rate / out
-	if bits%8 != 0 || bits < 8 {
-		return nil, errors.New("dsd: unexpected rate")
+	if h.rate%uint32(8*out) != 0 {
+		return 0, 0, 0, errors.New("dsd: unexpected rate")
+	}
+	step = int(h.rate) / (8 * out)
+	group := int64(h.channels)
+	if dsf {
+		if h.block == 0 || h.block > maxDSFBlock {
+			return 0, 0, 0, errors.New("dsd: invalid DSF block size")
+		}
+		group *= int64(h.block)
+	}
+	if h.length%group != 0 {
+		return 0, 0, 0, errors.New("dsd: incomplete sound data group")
+	}
+	bytesPerChannel := h.length / int64(h.channels)
+	if !dsf {
+		return out, step, bytesPerChannel / int64(step), nil
+	}
+	if h.samples <= 0 || (h.samples-1)/8 >= bytesPerChannel {
+		return 0, 0, 0, errors.New("dsd: invalid DSF sample count")
+	}
+	return out, step, h.samples / int64(8*step), nil
+}
+
+func openDSDStream(dl *download) (*dsdStream, error) {
+	var magic [4]byte
+	if err := readDSDAt(dl, 0, magic[:]); err != nil {
+		return nil, err
+	}
+	dsf := string(magic[:]) != "FRM8"
+	var h dsdHeader
+	var err error
+	if dsf {
+		h, err = readDSFHeader(dl)
+	} else {
+		h, err = readDFFHeader(dl)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out, step, frames, err := h.pcmFormat(dsf)
+	if err != nil {
+		return nil, err
 	}
 	s := &dsdStream{
-		dl: dl, channels: h.channels, outRate: out, step: bits / 8,
-		frames: h.samples / int64(bits), lsbFirst: h.lsbFirst,
-		start: h.start, length: h.length, block: h.block, dsf: dsf, drop: dl.Close,
+		dl: dl, channels: int(h.channels), outRate: out, step: step,
+		frames: frames, lsbFirst: h.lsbFirst,
+		start: h.start, length: h.length, block: int(h.block), dsf: dsf, drop: dl.Close,
 	}
-	s.tables = dsdTables(h.rate, 32*s.step, h.lsbFirst)
+	s.tables = dsdTables(int(h.rate), 32*s.step, h.lsbFirst)
 	s.spec = dl.spectrum(out, s.frames)
 	s.seekBytes(0)
 	return s, nil
@@ -240,7 +381,8 @@ func (s *dsdStream) seekBytes(at int64) {
 		group := at / int64(s.block)
 		off = s.start + group*int64(s.block)*int64(s.channels)
 	}
-	s.r = bufio.NewReaderSize(&downloadReader{d: s.dl, pos: off}, 64<<10)
+	s.r = bufio.NewReaderSize(io.LimitReader(&downloadReader{d: s.dl, pos: off}, s.start+s.length-off), 64<<10)
+	s.readErr = nil
 	s.dsfSkip = 0
 	if s.dsf {
 		s.dsfSkip = int(at % int64(s.block))
@@ -252,12 +394,12 @@ func (s *dsdStream) seekBytes(at int64) {
 func (s *dsdStream) fill() error {
 	total := s.length / int64(s.channels)
 	if s.at >= total {
-		return io.EOF
+		return io.ErrUnexpectedEOF
 	}
 	if s.dsf {
 		group := make([]byte, s.block*s.channels)
-		if _, err := io.ReadFull(s.r, group); err != nil {
-			return io.EOF
+		if err := readDSDFull(s.r, group); err != nil {
+			return err
 		}
 		from := s.dsfSkip
 		s.dsfSkip = 0
@@ -267,12 +409,10 @@ func (s *dsdStream) fill() error {
 		s.at += int64(s.block - from)
 		return nil
 	}
-	chunk := make([]byte, 4096*s.channels)
-	n, _ := io.ReadFull(s.r, chunk)
-	n = min(n, int(total-s.at)*s.channels)
-	n -= n % s.channels
-	if n <= 0 {
-		return io.EOF
+	n := int(min(4096, total-s.at)) * s.channels
+	chunk := make([]byte, n)
+	if err := readDSDFull(s.r, chunk); err != nil {
+		return err
 	}
 	for i := 0; i < n; i += s.channels {
 		for c := range s.win {
@@ -284,20 +424,19 @@ func (s *dsdStream) fill() error {
 }
 
 func (s *dsdStream) Read(dst []float32) (int, error) {
+	if s.readErr != nil {
+		return 0, s.readErr
+	}
 	if s.pos >= s.frames {
 		return 0, io.EOF
 	}
 	n := len(s.tables)
-	for len(s.win[0]) < n {
-		if err := s.fill(); err != nil {
-			return 0, io.EOF
-		}
-	}
 	want := min(int64(len(dst)/2), s.frames-s.pos)
 	out := dst[:0]
 	for int64(len(out)/2) < want {
 		if len(s.win[0]) < n {
 			if err := s.fill(); err != nil {
+				s.readErr = err
 				break
 			}
 			continue
@@ -329,12 +468,11 @@ func (s *dsdStream) Read(dst []float32) (int, error) {
 			s.win[c] = append(make([]byte, 0, 4*n), s.win[c]...)
 		}
 	}
-	if len(out) == 0 {
-		return 0, io.EOF
+	if len(out) != 0 {
+		s.spec.feed(s.pos, out)
+		s.pos += int64(len(out) / 2)
 	}
-	s.spec.feed(s.pos, out)
-	s.pos += int64(len(out) / 2)
-	return len(out), nil
+	return len(out), s.readErr
 }
 
 // SetPosition goes to frame, reading on from the bytes it is made of.

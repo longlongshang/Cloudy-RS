@@ -52,10 +52,6 @@ func TestAnalysisChannelsAndCorrelation(t *testing.T) {
 	if an, _ := s.analyzer().at(13); an.Corr > -0.99 {
 		t.Errorf("opposed: correlation %.2f", an.Corr)
 	}
-	lows := make([]float32, 6)
-	if n := s.analyzer().lows(15, lows); n != 6 {
-		t.Errorf("%d lows measured in a row, want 6", n)
-	}
 }
 
 // sineDecoder is a decoder of a tone growing louder from silence over

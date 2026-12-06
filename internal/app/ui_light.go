@@ -64,10 +64,10 @@ func wordHeld(wd lyrics.Word, last bool, pos time.Duration) float32 {
 }
 
 // lineGlow is the line sung again in light, blurred around it, as far as it
-// has been sung where it has words: those to come are left out of it, for
-// nothing to glow ahead of the singer. A word's color keeps a little alpha:
-// at none it would fall back to the color of the text around it, in full, as
-// a span does.
+// has been sung where it has words: those to come take their room in it,
+// unseen, for nothing to glow ahead of the singer. A word sung keeps a little
+// alpha: at none it would take the color of the text around it, as a span
+// does, which is none for the words to come.
 func (a *app) lineGlow(c *ui.Context, l lyrics.Line, pos time.Duration, st linesStyle) {
 	gain := a.glowGain()
 	aura := lineAura * gain
@@ -76,10 +76,16 @@ func (a *app) lineGlow(c *ui.Context, l lyrics.Line, pos time.Duration, st lines
 		if pos < l.Words[0].Start {
 			return
 		}
-		line = ui.RichText(c.Key("glow")).Children(func() {
+		line = ui.RichText(c.Key("glow")).TextColor(a.glowColor.Alpha(0)).Children(func() {
 			for wi, wd := range l.Words {
 				if pos < wd.Start {
-					break
+					// Laid out with the rest, unseen: the glow is the line again,
+					// word over word. Only the words sung, it was a shorter
+					// text, set on its own: centered, it grew from the middle
+					// out over a line laid out whole, and it could wrap
+					// elsewhere than the line.
+					ui.Text(c.Key(wi), wd.Text)
+					continue
 				}
 				v := aura * wordLit(wd, pos)
 				if l.Timed {
@@ -93,6 +99,10 @@ func (a *app) lineGlow(c *ui.Context, l lyrics.Line, pos time.Duration, st lines
 	}
 	line.Absolute().Top(0).Left(0).Right(0).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).
 		Blur(st.size * 0.22).PassThrough()
+	if st.center {
+		// Over the line, wrapped and centered as it is.
+		line.TextAlign(ui.Center)
+	}
 }
 
 // drawBarGlow paints the haze of a bar around fill, to a head at cy. A shadow spreads

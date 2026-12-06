@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -49,8 +50,8 @@ type listenState struct {
 	uid    int64
 	loaded bool
 	plays  []listenEntry // all of them, the earliest first
-	// since is when Cloudy began keeping the account's plays, Unix ms;
-	// before it there are only the last play of each song.
+	// since is when Cloudy began keeping the account's plays, Unix ms.
+	// Earlier plays can still contribute, but coverage is uncertain.
 	since int64
 	gen   int // changes with every play kept, for what is worked out from them
 
@@ -124,19 +125,16 @@ func (a *app) ledger() *listenState {
 	if l.loaded && l.uid == uid {
 		return l
 	}
-	src, srcGen, ticking := l.src, l.srcGen, l.ticking
+	src, srcGen, ticking, was := l.src, l.srcGen, l.ticking, l.uid
 	*l = listenState{uid: uid, loaded: true, src: src, srcGen: srcGen, ticking: ticking}
 	plays, since := readLedger(uid)
+	ledgerNote(uid, "load (account was %d): %s", was, weekSummary(plays, time.Now()))
 	if since == 0 {
-		// The first time for this account: what Cloudy remembers playing
-		// here, the last play of each song, as a start.
+		// Keep the weeks already on disk. Their plays may predate full
+		// coverage, so start coverage at repair time when the date is lost.
+		// history.json is shared and cannot identify whose plays it kept.
 		since = time.Now().UnixMilli()
-		a.loadHistory()
-		plays = seedLedger(a.recent.played)
 		writeLedgerMeta(uid, since)
-		if len(plays) > 0 {
-			writeLedgerWeeks(uid, plays, weeksOf(plays))
-		}
 	}
 	l.plays, l.since = plays, since
 	l.gen++
@@ -144,7 +142,7 @@ func (a *app) ledger() *listenState {
 }
 
 // readLedger reads an account's plays, the earliest first, and when the
-// ledger began, 0 if it has not.
+// ledger began, 0 if there is no valid metadata.
 func readLedger(uid int64) ([]listenEntry, int64) {
 	dir, err := listenDir()
 	if err != nil {
@@ -155,7 +153,9 @@ func readLedger(uid int64) ([]listenEntry, int64) {
 		Since int64 `json:"since"`
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "meta.json")); err == nil {
-		json.Unmarshal(b, &meta)
+		if err := json.Unmarshal(b, &meta); err != nil || meta.Since < 0 {
+			meta.Since = 0
+		}
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "week-*.json"))
 	var plays []listenEntry
@@ -183,21 +183,6 @@ func sortPlays(plays []listenEntry) {
 		}
 		return 0
 	})
-}
-
-// seedLedger turns the songs played here, the latest first, each once and
-// kept as they ended, into plays.
-func seedLedger(played []playedSong) []listenEntry {
-	var out []listenEntry
-	for _, p := range played {
-		if !countsAsSong(&p.Track) {
-			continue
-		}
-		secs := int(p.Track.Duration / 1000)
-		out = append(out, listenEntry{Track: keptTrack(p.Track), At: p.At - int64(secs)*1000, Secs: secs})
-	}
-	sortPlays(out)
-	return out
 }
 
 // countsAsSong reports whether t is a song the ledger keeps: not a
@@ -282,7 +267,9 @@ func writeLedgerMeta(uid int64, since int64) {
 		return
 	}
 	b, _ := json.Marshal(map[string]int64{"since": since})
-	writeFileAtomic(filepath.Join(dir, strconv.FormatInt(uid, 10), "meta.json"), b, 0o600)
+	if err := writeFileAtomic(filepath.Join(dir, strconv.FormatInt(uid, 10), "meta.json"), b, 0o600); err != nil {
+		log.Printf("listening: %v", err)
+	}
 }
 
 // keepPlay adds a play to the ledger, and writes its week.
@@ -293,7 +280,106 @@ func (a *app) keepPlay(e listenEntry) {
 		sortPlays(l.plays)
 	}
 	l.gen++
-	writeLedgerWeeks(l.uid, l.plays, map[int64]bool{weekStartOf(e.at()).Unix(): true})
+	a.saveLedgerWeeks(map[int64]bool{weekStartOf(e.at()).Unix(): true})
+}
+
+// playID tells plays apart: the same song, started at the same moment, on
+// the same device, is the one play.
+type playID struct {
+	song string
+	at   int64
+	dev  string
+}
+
+func idOf(e *listenEntry) playID { return playID{playKey(&e.Track), e.At, e.Dev} }
+
+// saveLedgerWeeks writes the weeks named of the signed-in account's ledger.
+// What a week's file holds that the ledger has not, another copy of Cloudy
+// on the same data wrote it: it comes into the ledger first, so that no
+// write takes a play off the disk.
+func (a *app) saveLedgerWeeks(weeks map[int64]bool) {
+	l := a.ledger()
+	if lost := missingFromWeeks(l.uid, l.plays, weeks); len(lost) > 0 {
+		ledgerNote(l.uid, "week files held %d plays the ledger had not; kept", len(lost))
+		l.plays = append(l.plays, lost...)
+		sortPlays(l.plays)
+		l.gen++
+	}
+	writeLedgerWeeks(l.uid, l.plays, weeks)
+	for w := range weeks {
+		ledgerNote(l.uid, "write: %s", weekSummary(l.plays, time.Unix(w, 0)))
+	}
+}
+
+// missingFromWeeks is the plays the files of weeks hold that plays has not.
+func missingFromWeeks(uid int64, plays []listenEntry, weeks map[int64]bool) []listenEntry {
+	dir, err := listenDir()
+	if err != nil {
+		return nil
+	}
+	dir = filepath.Join(dir, strconv.FormatInt(uid, 10))
+	have := map[playID]bool{}
+	for i := range plays {
+		have[idOf(&plays[i])] = true
+	}
+	var out []listenEntry
+	for w := range weeks {
+		b, err := os.ReadFile(filepath.Join(dir, weekFile(time.Unix(w, 0).In(beijing))))
+		if err != nil {
+			continue
+		}
+		var week []listenEntry
+		if json.Unmarshal(b, &week) != nil {
+			continue
+		}
+		for i := range week {
+			if id := idOf(&week[i]); !have[id] {
+				have[id] = true
+				out = append(out, week[i])
+			}
+		}
+	}
+	return out
+}
+
+// weekSummary says how many plays the ledger has, and how many and how
+// long in the week at is in, for ledger.log.
+func weekSummary(plays []listenEntry, at time.Time) string {
+	start := weekStartOf(at)
+	week := weekPlays(plays, start, start.AddDate(0, 0, 7))
+	secs := 0
+	for i := range week {
+		secs += week[i].Secs
+	}
+	return fmt.Sprintf("%d plays; week %s: %d plays, %d s", len(plays), start.Format("01-02"), len(week), secs)
+}
+
+// ledgerLogMax is how long ledger.log grows before it starts again.
+const ledgerLogMax = 256 << 10
+
+// ledgerNote adds a line to the account's ledger.log: when the ledger was
+// read and written, and how much this week held each time, so that a week
+// that shrinks shows how.
+func ledgerNote(uid int64, format string, args ...any) {
+	dir, err := listenDir()
+	if err != nil || uid == 0 {
+		return
+	}
+	path := filepath.Join(dir, strconv.FormatInt(uid, 10), "ledger.log")
+	line := time.Now().Format("2006-01-02 15:04:05 ") + fmt.Sprintf(format, args...) + "\n"
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if fi, err := os.Stat(path); err == nil && fi.Size() > ledgerLogMax {
+		flags |= os.O_TRUNC
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	f, err := os.OpenFile(path, flags, 0o600)
+	if err != nil {
+		return
+	}
+	f.WriteString(line)
+	f.Close()
 }
 
 // keepListened keeps a song played in Cloudy, once heard long enough.
@@ -439,7 +525,7 @@ func (a *app) mergeRecent(recent []netease.Play) {
 	l.plays = append(l.plays, added...)
 	sortPlays(l.plays)
 	l.gen++
-	writeLedgerWeeks(l.uid, l.plays, weeksOf(added))
+	a.saveLedgerWeeks(weeksOf(added))
 }
 
 // newPlays is the plays recent lists that are not in plays yet: neither

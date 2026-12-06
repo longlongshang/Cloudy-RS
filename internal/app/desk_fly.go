@@ -218,7 +218,7 @@ func (a *app) startDeskFly(opening bool, desk mygo.Rectangle) bool {
 		if a.deskLookOf(a.settings.DeskStyle).pill.A > 0 {
 			pad = 10
 		}
-		at = ui.Rect{X: (deskW - w) / 2, Y: deskToolsRoom + pad, W: w, H: h}
+		at = ui.Rect{X: (deskW - w) / 2, Y: a.deskBodyTop() + pad, W: w, H: h}
 	}
 	line := ui.Rect{X: float32(desk.X) + at.X, Y: float32(desk.Y) + at.Y, W: at.W, H: at.H}
 	// Room for a character turned or swelling where it lands.

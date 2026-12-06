@@ -279,6 +279,63 @@ func TestSearchIgnoresBlank(t *testing.T) {
 	}
 }
 
+// A fallback artist can be opened by clicking it or by choosing it with the keyboard.
+func TestSearchArtistSuggestionChoice(t *testing.T) {
+	const query, name, id = "迷星叫", "MyGO!!!!!", 54743836
+	for _, method := range []string{"click", "arrows"} {
+		t.Run(method, func(t *testing.T) {
+			a := newTestApp()
+			a.settings = defaultSettings()
+			a.artists[id] = &artistData{profile: &netease.ArtistProfile{Artist: netease.Artist{ID: id, Name: name}}}
+			tt := ui.NewTester(a.view, 1200, 800)
+			tt.Frame()
+			if err := tt.Click("搜索"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Type(query)
+			tt.Frame()
+			a.suggestions.timer.Stop()
+			a.suggestions.receive(a.suggestions.gen, netease.Suggestions{
+				Artists: []netease.Artist{{ID: id, Name: name}},
+				Songs:   []netease.Track{{ID: 8, Name: query}},
+				Order:   []string{"artists", "songs"},
+			}, nil)
+			settle(tt)
+			if method == "arrows" {
+				tt.Key(0, ui.KeyDown)
+				tt.Key(0, ui.KeyEnter)
+			} else if err := tt.Click("歌手：" + name); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if a.route != (route{page: pageArtist, id: id}) || !slices.Equal(a.settings.SearchHistory, []string{query}) {
+				t.Fatalf("opened %+v, history %q", a.route, a.settings.SearchHistory)
+			}
+		})
+	}
+}
+
+// A response for a dismissed search used to be accepted if the same text was typed again.
+func TestSearchSuggestionStaleResponse(t *testing.T) {
+	const query = "迷星叫"
+	a := newTestApp()
+	a.suggest(query)
+	first := a.suggestions.gen
+	a.dismissSuggestions()
+	a.suggestions.receive(first, netease.Suggestions{Artists: []netease.Artist{{ID: 1}}}, nil)
+	if len(a.suggestions.items) != 0 {
+		t.Fatal("a dismissed search accepted its response")
+	}
+	a.suggest(query)
+	a.suggestions.timer.Stop()
+	current := a.suggestions.gen
+	a.suggestions.receive(current, netease.Suggestions{Artists: []netease.Artist{{ID: 2}}}, nil)
+	a.suggestions.receive(first, netease.Suggestions{Artists: []netease.Artist{{ID: 1}}}, nil)
+	if got := a.suggestions.items; len(got) != 1 || got[0].route.id != 2 {
+		t.Fatalf("the old response replaced the current artist: %+v", got)
+	}
+}
+
 // Tab goes to the search field, not to the magnifier in it first.
 func TestSearchTabOrder(t *testing.T) {
 	fakeSearch(t)

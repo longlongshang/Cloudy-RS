@@ -124,7 +124,7 @@ func (a *app) watchQuiet() {
 // beyond hiddenArtLimit too, as it may stay hidden for hours.
 func (a *app) releaseHidden(tray bool) {
 	if tray {
-		a.art.trim(hiddenArtLimit)
+		a.art.setHidden(true)
 	}
 	a.trimPageCaches()
 	a.trimAutoCache()
@@ -134,6 +134,18 @@ func (a *app) releaseHidden(tray bool) {
 // hiddenArtLimit is how many bytes of covers the cache keeps while the
 // window is hidden to the tray.
 const hiddenArtLimit = 8 << 20
+
+// setHidden keeps the tray budget in effect even for covers that finish
+// loading after the window has gone away.
+func (c *artCache) setHidden(hidden bool) {
+	c.limit = artLimit
+	if hidden {
+		c.limit = hiddenArtLimit
+		if c.size > c.limit {
+			c.trim(c.limit)
+		}
+	}
+}
 
 // npMoving reports whether Now Playing is opening or closing.
 func (a *app) npMoving() bool { return a.npK > 0.001 && a.npK < 0.999 }

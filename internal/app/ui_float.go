@@ -117,7 +117,15 @@ func (a *app) applyDeskLyrics() {
 					return
 				}
 				a.desk.placedSet = false
-				s.DeskX, s.DeskY = b.X, b.Y
+				// Where they are left is where the window is with the
+				// tools over them (desk_edge.go).
+				s.DeskX, s.DeskY = b.X, b.Y-a.deskShiftNow()
+				// The tools go over to the other side of the lyrics as they are
+				// dragged across the screen's middle, and slide along past its
+				// edge, while the lyrics are still held (desk_edge.go).
+				if p, ok := a.deskPlaceAt(screenAreas(), b); ok {
+					a.setDeskPlace(p)
+				}
 				a.placeDeskMore()
 				a.deskSettleSoon()
 			}
@@ -152,8 +160,10 @@ func (a *app) applyDeskLyrics() {
 			// its edge, their window's clear part past it (1.3.9).
 			a.placeDesk(a.deskSpot(s.DeskX, s.DeskY))
 		}
-		// Above all, which it isn't by itself once another app comes up.
-		a.deskWin.SetAlwaysOnTop(true)
+		// Above all, which it isn't by itself once another app comes up;
+		// or kept on the desktop, under all (#233).
+		a.deskWin.SetAlwaysOnTop(!s.DeskDown)
+		a.sinkDesk()
 	} else {
 		a.stopDeskWatch()
 		a.dropFloat(&a.deskWin)
@@ -165,8 +175,12 @@ func (a *app) deskSize() (int, int) {
 	if a.settings.DeskVertical {
 		return deskVW, deskVH
 	}
-	return deskW, deskH + a.deskExtraH()
+	return deskW, a.deskLieH()
 }
+
+// deskScaleMin and deskScaleMax are the smallest and largest sizes of the
+// lyrics (DeskScale): 50% for a corner of a screen at work, 150% (#292).
+const deskScaleMin, deskScaleMax = 0.5, 1.5
 
 // deskExtraH is how much taller than deskH the lying lyrics' window is: room
 // for the reading over the line (音译) at the largest size, whether it shows
@@ -174,7 +188,7 @@ func (a *app) deskSize() (int, int) {
 // goes back by its anchor, and the more panel with it (mygo places them
 // all again), which jumped as 音译 was turned on or off.
 func (a *app) deskExtraH() int {
-	return int(math.Ceil((deskReadingSize*1.4 + 3) * 1.3))
+	return int(math.Ceil((deskReadingSize*1.4 + 3) * deskScaleMax))
 }
 
 // fitDeskSize makes the lyrics' window as large as the settings now have it.
@@ -187,65 +201,52 @@ func (a *app) fitDeskSize() {
 		// A flyout made another size goes back by its anchor, the tray's
 		// icon: put where it was, kept on its screen.
 		a.deskWin.SetSize(w, h)
-		a.placeDesk(a.deskFitSpot(b.X, b.Y, false))
+		x, y, p := a.deskFitSpot(b.X, b.Y-a.deskShiftNow(), false)
+		a.setDeskPlace(p)
+		a.placeDesk(x, y+deskShift(false))
 		a.placeDeskMore()
 	}
 }
 
-// deskSpot returns where the lyrics' window goes, left at x, y.
+// deskSpot returns where the lyrics' window goes, left at x, y (DeskX,
+// DeskY, desk_edge.go), and puts their tools on the side of them toward the
+// screen's middle.
 func (a *app) deskSpot(x, y int) (int, int) {
+	v := a.settings.DeskVertical
 	w, h := a.deskSize()
-	if a.settings.DeskVertical && x == 0 && y == 0 && mygo.App.IsReady() {
+	if v && x == 0 && y == 0 && mygo.App.IsReady() {
 		// Standing, they start at the right of the screen, in the middle.
 		wa := mygo.Screen.PrimaryDisplay().WorkArea
-		return wa.X + wa.Width - w - 40, wa.Y + (wa.Height-h)/2
+		x, y = wa.X+wa.Width-w-40, wa.Y+(wa.Height-h)/2-deskShift(true)
 	}
-	return a.deskFitSpot(x, y, a.settings.DeskVertical)
+	nx, ny, p := a.deskFitSpot(x, y, v)
+	a.setDeskPlace(p)
+	return nx, ny + deskShift(v)
 }
 
-// deskFitSpot returns where the lyrics' window, lying or standing, goes,
-// left at x, y: there, if what of them shows is on a screen, or brought
-// just as far as that needs. The window is far larger than they are, and
-// clear around them; brought on the screen whole, lyrics left by its edge
-// moved away from it as they were locked (1.3.9).
-func (a *app) deskFitSpot(x, y int, vertical bool) (int, int) {
-	w, h := deskW, deskH+a.deskExtraH()
+// deskFitSpot returns where the lyrics, lying or standing, left at x, y
+// (DeskX, DeskY), go: there, if what of them shows is on a screen, or brought
+// just as far as that needs; and where their tools go for it (desk_edge.go).
+// The window is far larger than they are, and clear around them; brought on
+// the screen whole, lyrics left by its edge moved away from it as they were
+// locked (1.3.9).
+func (a *app) deskFitSpot(x, y int, vertical bool) (int, int, deskPlace) {
+	w, h := deskW, a.deskLieH()
+	first := deskPlace{side: deskToolsOver}
 	if vertical {
 		w, h = deskVW, deskVH
+		first.side = deskToolsLeft
 	}
 	if !mygo.App.IsReady() || (x == 0 && y == 0) {
-		return spot(x, y, w, h, 40)
+		x, y := spot(x, y, w, h, 40)
+		return x, y, first
 	}
-	k := a.deskKeep(vertical, w)
-	kx, ky := x+int(k.X), y+int(k.Y)
-	if fx, fy, ok := fitIn(screenAreas(), kx, ky, int(math.Ceil(float64(k.W))), int(math.Ceil(float64(k.H)))); ok {
-		return x + fx - kx, y + fy - ky
+	tw, th := a.deskToolsSize(vertical)
+	if nx, ny, p, ok := deskFit(screenAreas(), x, y, a.deskBodyRect(vertical, w), tw, th, vertical, a.desk.place.side); ok {
+		return nx, ny, p
 	}
-	return spot(0, 0, w, h, 40)
-}
-
-// deskKeep is what of the lyrics shows in their window, w wide, lying or
-// standing: the lyrics as laid out last, and their tools over them, or as
-// they show at first if not laid out so yet.
-func (a *app) deskKeep(vertical bool, w int) ui.Rect {
-	// The whole capsule of tools, its lock and close at its ends: kept by
-	// its middle only, standing lyrics left by the screen's right edge had
-	// them off it, and could not be locked there (a viewer, 1.4.0).
-	tw := float32(300)
-	if vertical {
-		tw = 230
-	}
-	tools := ui.Rect{X: float32(w)/2 - tw/2, Y: deskToolsRoom - 35, W: tw, H: 30}
-	if t := a.desk.toolsAt; t.W > 0 && a.deskWin != nil && a.desk.vertical == vertical {
-		tools = t
-	}
-	if body := a.desk.bodyAt; body.W > 0 && a.deskWin != nil && a.desk.vertical == vertical {
-		return unionRect(body, tools)
-	}
-	if vertical {
-		return unionRect(tools, ui.Rect{X: float32(w)/2 - 40, Y: deskToolsRoom, W: 80, H: 300})
-	}
-	return unionRect(tools, ui.Rect{X: float32(w)/2 - 160, Y: deskToolsRoom, W: 320, H: 70})
+	x, y = spot(0, 0, w, h, 40)
+	return x, y, first
 }
 
 // setDeskVertical stands the lyrics up or lays them down: their window is
@@ -272,10 +273,15 @@ func (a *app) setDeskVertical(v bool) {
 	old := a.deskWin.Bounds()
 	w, h := deskVW, deskVH
 	if !v {
-		w, h = deskW, deskH+a.deskExtraH()
+		w, h = deskW, a.deskLieH()
 	}
 	to := mygo.Rectangle{Width: w, Height: h}
-	to.X, to.Y = a.deskFitSpot(old.X+old.Width/2-w/2, old.Y+old.Height/2-h/2, v)
+	// Around the middle of the window it was: standing, the window is lower
+	// than where the lyrics are left (DeskY, desk_edge.go); deskSpot puts
+	// their tools toward the screen's middle as it is made.
+	to.X, to.Y, _ = a.deskFitSpot(old.X+old.Width/2-w/2, old.Y+old.Height/2-h/2-deskShift(v), v)
+	a.desk.turnShift = deskShift(v)
+	to.Y += a.desk.turnShift
 	// The characters take over from the window before it goes: they show
 	// where it showed them until their own window is up, and only then is
 	// the window made again (finishDeskTurn), with no frame of nothing.
@@ -290,7 +296,8 @@ func (a *app) setDeskVertical(v bool) {
 func (a *app) turnDesk(v bool, to mygo.Rectangle) {
 	s := &a.settings
 	s.DeskVertical = v
-	s.DeskX, s.DeskY = to.X, to.Y
+	s.DeskX, s.DeskY = to.X, to.Y-a.desk.turnShift
+	a.desk.turnShift = 0
 	// A long line slides afresh the other way: slid as far as it was
 	// across, it glided there down its column as it landed.
 	a.deskSlider = deskSlideState{}
@@ -317,8 +324,10 @@ func (a *app) deskSettleSoon() {
 			return
 		}
 		b := a.deskWin.Bounds()
-		if x, y := a.deskFitSpot(b.X, b.Y, a.desk.vertical); x != b.X || y != b.Y {
-			a.placeDesk(x, y)
+		x, y, p := a.deskFitSpot(b.X, b.Y-a.deskShiftNow(), a.desk.vertical)
+		if wy := y + deskShift(a.desk.vertical); x != b.X || wy != b.Y || p != a.desk.place {
+			a.setDeskPlace(p)
+			a.placeDesk(x, wy)
 			s := &a.settings
 			s.DeskX, s.DeskY = x, y
 			a.placeDeskMore()
@@ -482,51 +491,76 @@ func (a *app) deskView(c *ui.Context) {
 	// than in the middle: the tools stay just over them however many lines
 	// or how large, and the line sung stays put as the one under it comes
 	// and goes.
-	root := ui.Column(c.Key("desk")).Fill().AlignItems(ui.Center).Padding(deskToolsRoom, 24, 0, 24)
+	// Under the tools, or with them beside or under (desk_edge.go).
+	top := a.deskBodyTop()
+	// Lying, the lines line up as the listener chose: by a screen's edge,
+	// a longer line grows away from it, not past it (#173).
+	align := ui.Center
+	if !s.DeskVertical {
+		align = a.deskAlign()
+	}
+	root := ui.Column(c.Key("desk")).Fill().AlignItems(align).Padding(top, 24, 0, 24)
 	// Letting the pointer through, the window may hear of it leaving late.
 	over := root.Hovered() && !a.desk.through
 	a.desk.over = over
 	if over && !s.DeskLock {
 		root.Cursor(ui.CursorGrab)
 	}
-	root.DragWindow().Children(func() {
+	a.deskDraggable(root).Children(func() {
 		if s.DeskVertical {
 			a.desk.bodyAt = a.deskStanding(c, main, next, pos, look, 19*scale, shown, nextShown)
 			a.deskControls(c, look, over)
 			return
 		}
-		body := ui.Column(c.Key("body")).Gap(3).AlignItems(ui.Center).DragWindow()
+		body := a.deskDraggable(ui.Column(c.Key("body")).AlignItems(align))
 		a.desk.bodyAt = body.LayoutBounds()
 		if look.pill.A > 0 {
-			body.Padding(10, 28).Radius(26).Background(look.pill)
+			body.Padding(10, 28)
+			a.deskPill(body, look.pill, align)
 		}
+		if o := a.deskOpacity(); o < 1 {
+			body.Opacity(o)
+		}
+		// The line changing: the new one rising in as the one before goes
+		// up and out, over it (#173).
+		in, out := a.deskSwapping(c, main, next, a.deskFly.win != nil || shown < 1)
+		inAlpha, inY, outAlpha, outY := a.deskSwapPose(in, out)
 		body.Children(func() {
-			if main.reading != "" {
-				reading := a.deskLine(c, "reading", main.reading, nil, pos, a.deskNextSize(main.reading, deskReadingSize*scale), look, false, false)
-				if nextShown < 1 {
-					reading.Opacity(nextShown)
+			now := ui.Column(c.Key("now")).Gap(3).AlignItems(align)
+			if in < 1 {
+				now.Opacity(inAlpha).Translate(0, inY)
+			}
+			now.Children(func() {
+				if main.reading != "" {
+					reading := a.deskLine(c, "reading", main.reading, nil, pos, a.deskNextSize(main.reading, deskReadingSize*scale), look, false, false)
+					if nextShown < 1 {
+						reading.Opacity(nextShown)
+					}
 				}
-			}
-			var line ui.Element
-			if main.scroll {
-				line = a.deskScrollLine(c, main, pos, look)
-			} else {
-				line = a.deskLine(c, "main", main.text, main.words, pos, main.size, look, true, false)
-			}
-			// Where it lies, for the characters flying to it, or from it.
-			a.deskLineAt = line.LayoutBounds()
-			if a.deskFly.win != nil {
-				a.deskFly.at = a.deskLineAt
-			}
-			if shown < 1 {
-				line.Opacity(shown)
-			}
-			if next != "" {
-				under := a.deskLine(c, "next", next, nil, pos, nextSize, look, false, false)
-				if nextShown < 1 {
-					under.Opacity(nextShown)
-					c.AnimationFrame()
+				var line ui.Element
+				if main.scroll {
+					line = a.deskScrollLine(c, main, pos, look)
+				} else {
+					line = a.deskLine(c, "main", main.text, main.words, pos, main.size, look, true, false)
 				}
+				// Where it lies, for the characters flying to it, or from it.
+				a.deskLineAt = line.LayoutBounds()
+				if a.deskFly.win != nil {
+					a.deskFly.at = a.deskLineAt
+				}
+				if shown < 1 {
+					line.Opacity(shown)
+				}
+				if next != "" {
+					under := a.deskLine(c, "next", next, nil, pos, nextSize, look, false, false)
+					if nextShown < 1 {
+						under.Opacity(nextShown)
+						c.AnimationFrame()
+					}
+				}
+			})
+			if out < 1 {
+				a.deskSwapOld(c, look, scale, align, look.pill.A > 0, outAlpha, outY)
 			}
 		})
 		a.deskControls(c, look, over)
@@ -552,11 +586,14 @@ func (a *app) deskControls(c *ui.Context, look deskLook, over bool) {
 func (a *app) deskStanding(c *ui.Context, main deskMain, next string, pos time.Duration, look deskLook, nextSize, shown, nextShown float32) ui.Rect {
 	// Room between the columns: a line's words lying on their side reach
 	// past their column a little, and touched its translation's (1.3.10).
-	body := ui.Row(c.Key("body")).Gap(14).AlignItems(ui.Start).DragWindow()
+	body := a.deskDraggable(ui.Row(c.Key("body")).Gap(14).AlignItems(ui.Start))
 	pad := float32(0)
 	if look.pill.A > 0 {
 		pad = 16
 		body.Padding(pad, 10).Radius(20).Background(look.pill)
+	}
+	if o := a.deskOpacity(); o < 1 {
+		body.Opacity(o)
 	}
 	room := a.deskStandRoom()
 	// Where each character of the line sung stands, for those flying to
@@ -728,7 +765,7 @@ func (a *app) deskColumn(c *ui.Context, key int, pieces []deskPiece, color func(
 				turn := float64(i) * math.Pi / 4
 				col(i, func(at int) ui.Color {
 					if fade != nil {
-						return look.edge.Alpha(float32(look.edge.A) / 255 * fade(at))
+						return deskEdgeFaded(look.edge, fade(at))
 					}
 					return look.edge
 				}).Absolute().
@@ -861,7 +898,7 @@ func (a *app) deskTools(c *ui.Context, look deskLook, shown bool) {
 		if s.DeskScale == 0 {
 			s.DeskScale = 1
 		}
-		s.DeskScale = math.Max(0.7, math.Min(s.DeskScale+by, 1.3))
+		s.DeskScale = math.Max(deskScaleMin, math.Min(math.Round((s.DeskScale+by)*10)/10, deskScaleMax))
 		a.changed()
 		a.fitDeskSize()
 	}
@@ -871,96 +908,188 @@ func (a *app) deskTools(c *ui.Context, look deskLook, shown bool) {
 			style = i
 		}
 	}
-	pose := ui.Pose{Y: 6, Scale: 0.96, Fade: 1}
-	if shown {
-		pose = ui.Pose{}
-	}
 	fade := ui.Animation{Duration: 120 * time.Millisecond}
-	// As wide as the window, as the lyrics are centered in it: the capsule
-	// centers over them, and the pointer goes through the rest to drag them.
-	ui.Row(c.Key("tools-row")).Absolute().Top(deskToolsRoom - 35).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
-		bar := ui.Row(c.Key("tools")).Height(30).Padding(2).Gap(1).Radius(999).AlignItems(ui.Center).
-			Background(a.miniSurface().Alpha(0.94)).Border(1, white.Alpha(0.14)).Shadow(0, 6, 16, -6, ui.RGBA(0, 0, 0, 0.5))
-		a.desk.toolsAt = bar.LayoutBounds()
-		bar.AnimatePose(pose, ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.18}})
-		bar.Children(func() {
-			// Every button keeps its width, whatever it says: one that changed
-			// would move those beside it from under the pointer, between two
-			// clicks.
-			chip := func(key, says string, wide float32, hot ui.Color, do func(), inside func()) ui.Element {
-				b := ui.ButtonBase(c.Key(key)).Size(wide, 26).Radius(13).Gap(6).Center().FocusRing(false).Label(says)
-				bg, fg := ui.Transparent, white.Alpha(0.8)
-				if b.Hovered() {
-					bg, fg = hot, white
-				}
-				b.Background(b.AnimateColor("bg", bg, fade)).TextColor(b.AnimateColor("fg", fg, fade))
-				press := ui.Pose{}
-				if b.Pressed() {
-					press.Scale = 0.9
-				}
-				b.AnimatePose(press, ui.Snappy).Children(inside)
-				if b.Clicked() {
-					do()
-				}
-				return b
+	// Each side the tools may be on has a capsule of its own, deskToolsGap
+	// from the lyrics, which grows out of their edge as it comes and goes
+	// back into it as it leaves (desk_edge.go): the tools going over to the
+	// other side of the lyrics, one leaves as the other comes, and neither
+	// crosses the lyrics. The lyrics stay put.
+	vertical := a.desk.vertical
+	w := deskW
+	if vertical {
+		w = deskVW
+	}
+	body := a.deskBodyRect(vertical, w)
+	body.Y = a.deskBodyTop()
+	tw, th := a.deskToolsSize(vertical)
+	cur := a.deskSideNow()
+	for _, side := range deskSides(vertical) {
+		on := side == cur
+		holder := ui.Box(c.Key(side)).Absolute().PassThrough()
+		k := a.deskToolsIn(holder, shown && on)
+		r := deskToolsRect(body, side, tw, th)
+		if on {
+			if vertical {
+				r.Y += a.desk.place.nudge
+			} else {
+				r.X += a.desk.place.nudge
 			}
-			rule := func() { ui.Box(c).Size(1, 14).Margin(0, 4).Background(white.Alpha(0.14)) }
-			hover := white.Alpha(0.12)
+		}
+		x, y := a.deskToolsFollow(holder, r, k)
+		holder.Left(x).Top(y)
+		if k <= 0.002 {
+			continue
+		}
+		holder.Children(func() { a.deskToolsBar(c, look, side, on, k, style, size, fade) })
+	}
+}
 
-			// The style: a dot of its colors, the words' on what they lie on
-			// or are edged with, and its name. A click goes on to the next.
-			// Standing, the window is too narrow for the style's name: its dot
-			// alone, the name in the more panel.
-			lookW := float32(88)
-			if s.DeskVertical {
-				lookW = 28
+// deskToolsOutEase lets the tools go quickly, and gently at first.
+var deskToolsOutEase = ui.CubicBezier(0.4, 0, 1, 1)
+
+// deskToolsIn is how far the capsule of e has come in, 0 to 1, as it comes
+// in, on, or goes: in on a soft spring, a little past and back, and out
+// quicker, all at once with motion off.
+func (a *app) deskToolsIn(e ui.Element, on bool) float32 {
+	if a.motion == motionOff {
+		return e.Jump("in", b2f(on))
+	}
+	if on {
+		return e.AnimateTo("in", 1, ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.12}})
+	}
+	return e.AnimateTo("in", 0, ui.Animation{Duration: 140 * time.Millisecond, Ease: deskToolsOutEase})
+}
+
+// deskToolsFollow is where the capsule of e, in k, goes to be at r: it glides
+// after the lyrics as they grow or shrink, a line coming or a reading over
+// it, and slides along their side; away, it is there at once.
+func (a *app) deskToolsFollow(e ui.Element, r ui.Rect, k float32) (float32, float32) {
+	if k < 0.02 || a.motion == motionOff {
+		return e.Jump("x", r.X), e.Jump("y", r.Y)
+	}
+	glide := ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Millisecond}}
+	return e.AnimateTo("x", r.X, glide), e.AnimateTo("y", r.Y, glide)
+}
+
+// deskToolsBar is the capsule of tools on side of the lyrics, come in as far
+// as k: on is whether it is the side they are on, the one the pointer finds.
+func (a *app) deskToolsBar(c *ui.Context, look deskLook, side deskSide, on bool, k float32, style int, size func(float64), fade ui.Animation) {
+	s := &a.settings
+	vertical := a.desk.vertical
+	var bar ui.Element
+	if vertical {
+		bar = ui.Column(c.Key("tools")).Width(deskToolsThick)
+	} else {
+		bar = ui.Row(c.Key("tools")).Height(deskToolsThick)
+	}
+	bar.Padding(2).Gap(1).Radius(999).AlignItems(ui.Center).
+		Background(a.miniSurface().Alpha(0.94)).Border(1, white.Alpha(0.14)).Shadow(0, 6, 16, -6, ui.RGBA(0, 0, 0, 0.5))
+	if on {
+		a.desk.toolsAt = bar.LayoutBounds()
+	}
+	bar.Opacity(min(k, 1))
+	if a.motion == motionFull {
+		// Out of the lyrics' edge: from it, toward where it goes.
+		away := (1 - k) * 10
+		scale := 0.9 + 0.1*k
+		switch side {
+		case deskToolsOver:
+			bar.TransformOrigin(0.5, 1).Translate(0, away)
+		case deskToolsUnder:
+			bar.TransformOrigin(0.5, 0).Translate(0, -away)
+		case deskToolsLeft:
+			bar.TransformOrigin(1, 0.5).Translate(away, 0)
+		case deskToolsRight:
+			bar.TransformOrigin(0, 0.5).Translate(-away, 0)
+		}
+		bar.Scale(scale, scale)
+	}
+	bar.Children(func() {
+		// Every button keeps its width, whatever it says: one that changed
+		// would move those beside it from under the pointer, between two
+		// clicks.
+		chip := func(key, says string, wide float32, hot ui.Color, do func(), inside func()) ui.Element {
+			b := ui.ButtonBase(c.Key(key)).Size(wide, 26).Radius(13).Gap(6).Center().FocusRing(false).Label(says)
+			bg, fg := ui.Transparent, white.Alpha(0.8)
+			if b.Hovered() {
+				bg, fg = hot, white
 			}
-			chip("look", "换一种样式", lookW, hover, func() {
-				next := (style + 1) % len(deskStyles)
-				s.DeskStyle = deskStyles[next].id
-				a.changed()
-				a.say("desk-style", "桌面歌词："+deskStyles[next].label)
-			}, func() {
-				ring := white.Alpha(0.35)
-				switch {
-				case look.pill.A > 0:
-					ring = look.pill.Alpha(1)
-				case look.edge.A > 0:
-					ring = look.edge
-				}
-				ui.Box(c).Size(12, 12).Radius(999).Background(look.sung).Border(2.5, ring).Shadow(0, 0, 0, 1, white.Alpha(0.25))
-				if !s.DeskVertical {
-					ui.Text(c, deskStyles[style].label).FontSize(12).FontWeight(600).SingleLine()
-				}
-			})
-			rule()
-			// The size, between a small A and a large one.
-			chip("smaller", "歌词字号减小", 28, hover, func() { size(-0.1) }, func() {
-				ui.Text(c, "A").FontSize(11).FontWeight(700)
-			})
-			chip("larger", "歌词字号增大", 28, hover, func() { size(0.1) }, func() {
-				ui.Text(c, "A").FontSize(16).FontWeight(700)
-			})
-			stand, standLabel := "竖", "竖排显示"
-			if s.DeskVertical {
-				stand, standLabel = "横", "横排显示"
+			b.Background(b.AnimateColor("bg", bg, fade)).TextColor(b.AnimateColor("fg", fg, fade))
+			press := ui.Pose{}
+			if b.Pressed() {
+				press.Scale = 0.9
 			}
-			chip("stand", standLabel, 28, hover, func() { a.setDeskVertical(!s.DeskVertical) }, func() {
-				ui.Text(c, stand).FontSize(12).FontWeight(700)
-			})
-			a.desk.moreAt = chip("more", "更多选项", 28, hover, a.toggleDeskMore, func() {
-				ui.Icon(c, iconMore).Size(14, 14)
-			}).LayoutBounds()
-			rule()
-			chip("lock", "锁定桌面歌词", 28, hover, func() {
-				s.DeskLock = true
-				a.applyDeskLyrics()
-				a.changed()
-				a.toast = "桌面歌词已锁定，鼠标移到歌词上点锁形按钮即可解锁"
-			}, func() { ui.Icon(c, iconLock).Size(13, 13) })
-			chip("close", "关闭桌面歌词", 28, ui.RGBA(232, 66, 63, 0.9), a.toggleDeskLyrics, func() {
-				ui.Icon(c, iconX).Size(13, 13)
-			})
+			b.AnimatePose(press, ui.Snappy).Children(inside)
+			if b.Clicked() {
+				do()
+			}
+			return b
+		}
+		rule := func() {
+			if vertical {
+				ui.Box(c).Size(14, 1).Margin(4, 0).Background(white.Alpha(0.14))
+				return
+			}
+			ui.Box(c).Size(1, 14).Margin(0, 4).Background(white.Alpha(0.14))
+		}
+		hover := white.Alpha(0.12)
+
+		// The style: a dot of its colors, the words' on what they lie on
+		// or are edged with, and its name. A click goes on to the next.
+		// Standing, the window is too narrow for the style's name: its dot
+		// alone, the name in the more panel.
+		lookW := float32(88)
+		if s.DeskVertical {
+			lookW = 28
+		}
+		chip("look", "换一种样式", lookW, hover, func() {
+			next := (style + 1) % len(deskStyles)
+			s.DeskStyle = deskStyles[next].id
+			a.changed()
+			a.say("desk-style", "桌面歌词："+deskStyles[next].label)
+		}, func() {
+			ring := white.Alpha(0.35)
+			switch {
+			case look.pill.A > 0:
+				ring = look.pill.Alpha(1)
+			case look.edge.A > 0:
+				ring = look.edge
+			}
+			ui.Box(c).Size(12, 12).Radius(999).Background(look.sung).Border(2.5, ring).Shadow(0, 0, 0, 1, white.Alpha(0.25))
+			if !s.DeskVertical {
+				ui.Text(c, deskStyles[style].label).FontSize(12).FontWeight(600).SingleLine()
+			}
+		})
+		rule()
+		// The size, between a small A and a large one.
+		chip("smaller", "歌词字号减小", 28, hover, func() { size(-0.1) }, func() {
+			ui.Text(c, "A").FontSize(11).FontWeight(700)
+		})
+		chip("larger", "歌词字号增大", 28, hover, func() { size(0.1) }, func() {
+			ui.Text(c, "A").FontSize(16).FontWeight(700)
+		})
+		stand, standLabel := "竖", "竖排显示"
+		if s.DeskVertical {
+			stand, standLabel = "横", "横排显示"
+		}
+		chip("stand", standLabel, 28, hover, func() { a.setDeskVertical(!s.DeskVertical) }, func() {
+			ui.Text(c, stand).FontSize(12).FontWeight(700)
+		})
+		more := chip("more", "更多选项", 28, hover, a.toggleDeskMore, func() {
+			ui.Icon(c, iconMore).Size(14, 14)
+		})
+		if on {
+			a.desk.moreAt = more.LayoutBounds()
+		}
+		rule()
+		chip("lock", "锁定桌面歌词", 28, hover, func() {
+			s.DeskLock = true
+			a.applyDeskLyrics()
+			a.changed()
+			a.toast = "桌面歌词已锁定，鼠标移到歌词上点锁形按钮即可解锁"
+		}, func() { ui.Icon(c, iconLock).Size(13, 13) })
+		chip("close", "关闭桌面歌词", 28, ui.RGBA(232, 66, 63, 0.9), a.toggleDeskLyrics, func() {
+			ui.Icon(c, iconX).Size(13, 13)
 		})
 	})
 }
@@ -1248,6 +1377,7 @@ func (a *app) closeMini() {
 	if a.morph.win != nil {
 		return
 	}
+	a.closeMiniMore()
 	var x, y int
 	if a.miniWin != nil {
 		b := a.miniWin.Bounds()

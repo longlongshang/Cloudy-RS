@@ -113,9 +113,7 @@ func readMP4(r io.ReaderAt, size int64, s *Song) {
 		case "\xa9ART":
 			s.Artist = first(s.Artist, text)
 		case "aART":
-			if s.Artist == "" {
-				s.Artist = text
-			}
+			s.AlbumArtist = first(s.AlbumArtist, text)
 		case "\xa9alb":
 			s.Album = first(s.Album, text)
 		case "\xa9lyr":

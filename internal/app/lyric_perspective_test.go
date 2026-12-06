@@ -187,6 +187,60 @@ func TestLyricDragCatchesMovingRows(t *testing.T) {
 	}
 }
 
+// The portrait drum keeps dragging separate from seeking, resumes following, and still seeks after reflow.
+func TestLyricPortraitDragResumesAndSeeks(t *testing.T) {
+	a, tt := lyricFollowTester()
+	a.settings.LyricPerspective = true
+	a.more.npPortrait = true
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	a.pl.Seek(60 * time.Second)
+	tt.Frame()
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	r, ok := tt.Find("Line 06")
+	if !ok {
+		t.Fatal("active lyric is missing")
+	}
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	tt.Press(x, y)
+	tt.Move(x, y-48)
+	tt.Frame()
+	if !a.lyricGlide.dragging {
+		t.Fatal("drag did not take over the lyrics")
+	}
+	after, ok := tt.Find("Line 06")
+	if !ok || r.Y-after.Y < 20 {
+		t.Fatal("drag did not move the lyrics")
+	}
+	tt.Release(x, y-48)
+	if a.pl.Position() != 60*time.Second {
+		t.Fatal("dragging the drum also sought")
+	}
+	tt.Advance(1600 * time.Millisecond)
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	r, ok = tt.Find("Line 06")
+	focus := a.lyricGlide.focus
+	if !ok || abs32(r.Y+r.H/2-(focus.top+focus.y)) > 3 {
+		t.Fatal("portrait lyrics did not return to the focus band")
+	}
+	tt.SetSize(650, 750)
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if err := tt.Click("Line 07"); err != nil {
+		t.Fatal(err)
+	}
+	if a.pl.Position() != 70*time.Second {
+		t.Fatal("portrait lyric click sought to the wrong time after reflow")
+	}
+}
+
 // NM_FRAMES previews focus, stagger, bilingual wrapping, native word highlighting and manual reading using synthetic lyrics.
 func TestLyricFollowFrames(t *testing.T) {
 	dir := os.Getenv("NM_FRAMES")

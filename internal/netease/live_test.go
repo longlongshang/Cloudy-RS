@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestQRLoginLive(t *testing.T) {
@@ -149,7 +150,7 @@ func TestArtistLatestSongsLive(t *testing.T) {
 	deviceOnce.Do(func() { deviceID = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123" })
 	// The brilliant green's come in the old shape, 毛不易's in the new.
 	for _, id := range []int64{21823, 12138269} {
-		songs, err := ArtistLatestSongs(id, 100)
+		songs, _, _, err := ArtistLatestSongs(id, 100, 0)
 		if err != nil || len(songs) == 0 {
 			t.Fatalf("artist %d: %d songs, %v", id, len(songs), err)
 		}
@@ -159,6 +160,19 @@ func TestArtistLatestSongsLive(t *testing.T) {
 		}
 		t.Logf("artist %d: %d songs, newest %q", id, len(songs), s.Name)
 	}
+	// 周杰伦 has hundreds: the page after the first 100 is another (#268).
+	first, more, total, err := ArtistLatestSongs(6452, 100, 0)
+	if err != nil || len(first) != 100 || !more || total <= 100 {
+		t.Fatalf("first page: %d songs, more %v, %d in all, %v", len(first), more, total, err)
+	}
+	second, _, _, err := ArtistLatestSongs(6452, 100, 100)
+	if err != nil || len(second) == 0 {
+		t.Fatalf("second page: %d songs, %v", len(second), err)
+	}
+	if second[0].ID == first[0].ID {
+		t.Fatal("the second page is the first again")
+	}
+	t.Logf("周杰伦: page 2 starts with %q", second[0].Name)
 }
 
 // Each kind of search finds something for a common query, and says how
@@ -292,4 +306,21 @@ func TestLyricsFromEapiLive(t *testing.T) {
 	if lrc == "" {
 		t.Fatal("no lyrics")
 	}
+}
+
+// NetEase marks the chorus of a well-known song, within it (#94).
+func TestChorusesLive(t *testing.T) {
+	if os.Getenv("LIVE") == "" {
+		t.Skip()
+	}
+	deviceOnce.Do(func() { deviceID = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123" })
+	got, err := Choruses([]int64{186016, 347230})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := got[186016]
+	if !ok || c.Start <= 0 || c.End <= c.Start || c.End > 10*time.Minute {
+		t.Fatalf("晴天: %+v %v (all %v)", c, ok, got)
+	}
+	t.Logf("晴天's chorus %v to %v", c.Start, c.End)
 }

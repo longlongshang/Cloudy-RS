@@ -31,6 +31,27 @@ type commentState struct {
 	err     string
 	scroll  ui.ScrollState
 	draft   commentDraft // the comment being written
+	// newest shows the latest comments in place of the best: the
+	// drawer's 精彩 / 最新. A thread with no best ones shows the latest.
+	newest    bool
+	swapped   bool           // the listener chose one or the other, which comes in
+	scrollNew ui.ScrollState // where the latest are scrolled to
+}
+
+// commentViews are the drawer's two lists of comments.
+var commentViews = []string{"精彩", "最新"}
+
+// showsNewest reports whether the latest comments show, rather than the best.
+func (cs *commentState) showsNewest() bool { return cs.newest || cs.loaded && len(cs.hot) == 0 }
+
+// choosable reports whether there is a choice of best or latest to make.
+func (cs *commentState) choosable() bool { return len(cs.hot) > 0 }
+
+// showNewest shows the latest comments, or the best.
+func (cs *commentState) showNewest(on bool) {
+	if cs.newest != on {
+		cs.newest, cs.swapped = on, true
+	}
 }
 
 // commentPage is how many comments a page loads.
@@ -207,24 +228,84 @@ func (a *app) commentsPane(c *ui.Context, cs *commentState) {
 		return
 	}
 	now := c.Now()
-	scroll := ui.Scroll(c.Key("comments")).Grow(1).TrackScroll(&cs.scroll).Padding(4, 8, 48, 0)
-	var end ui.Rect
-	scroll.Children(func() {
-		ui.Column(c).Gap(2).Children(func() {
-			if len(cs.hot) > 0 {
-				commentHeadingIn(c, "精彩评论", ink)
-				// Over copies: a row's delete takes its comment out of the
+	// The best and the latest are lists of their own, each scrolled where
+	// it was left: the one chosen fades in, what it holds rising a little,
+	// as a settings category does.
+	newest := cs.showsNewest()
+	key, at := "comments", &cs.scroll
+	if newest && cs.choosable() {
+		key, at = "comments-new", &cs.scrollNew
+	}
+	scroll := ui.Scroll(c.Key(key)).Grow(1).TrackScroll(at).Padding(4, 8, 48, 0)
+	if cs.swapped {
+		a.enterAfterPaint(scroll, ui.Pose{Fade: 1}, motionSwap)
+	}
+	if !newest {
+		scroll.Children(func() {
+			col := ui.Column(c).Gap(2)
+			if cs.swapped {
+				a.enterAfterPaint(col, ui.Pose{Y: 8}, motionSwap)
+			}
+			col.Children(func() {
+				// Over a copy: a row's delete takes its comment out of the
 				// lists as the rows are built (removeComment), which read
 				// past their new ends crashed the app.
 				hot := cs.hot
 				for i := range hot {
 					a.commentRow(c.Key(commentKey{true, hot[i].ID}), cs, &hot[i], now)
 				}
-			}
-			commentHeadingIn(c, "最新评论 "+count(cs.total), ink)
+				ui.Row(c.Key("foot")).Height(56).Center().Children(func() {
+					more := ui.ButtonBase(c.Key("to-newest")).Padding(6, 14).Radius(999).FocusRing(false).Label("查看最新评论")
+					a.pressPose(more, 0.96)
+					veil := a.inkOn(false).hover
+					if !more.Hovered() {
+						veil = veil.Alpha(0)
+					}
+					more.Background(more.AnimateColor("bg", veil, motionHover))
+					more.Children(func() {
+						ui.Text(c, "查看最新评论").FontSize(12.5).FontWeight(600).TextColor(ink.Alpha(0.6))
+					})
+					if more.Clicked() {
+						cs.showNewest(true)
+					}
+				})
+			})
+		})
+		return
+	}
+	var end ui.Rect
+	scroll.Children(func() {
+		col := ui.Column(c).Gap(2)
+		if cs.swapped {
+			a.enterAfterPaint(col, ui.Pose{Y: 8}, motionSwap)
+		}
+		col.Children(func() {
 			latest := cs.latest
+			// A comment deleted leaves where it was, those after it
+			// closing up (list_leave.go).
+			list := "comments:" + cs.thread
+			keys := make([]any, len(latest))
 			for i := range latest {
-				a.commentRow(c.Key(commentKey{false, latest[i].ID}), cs, &latest[i], now)
+				keys[i] = latest[i].ID
+			}
+			leaving := a.keyedRowsLeaving(c, list, cs.thread, keys, func(i int) any { return latest[i] }, 10)
+			for _, l := range leaving {
+				cm := l.item.(netease.Comment)
+				l.draw = func(c *ui.Context) { a.commentRow(c.Key("row"), cs, &cm, now) }
+			}
+			for r := range len(latest) + len(leaving) {
+				i, gone := leaveRow(leaving, r)
+				if gone != nil {
+					a.leaveGhost(c, leaving, gone, 2)
+					continue
+				}
+				id := latest[i].ID
+				row := ui.Column(c.Key(commentKey{false, id}))
+				if y := a.leaveShift(leaving, i, 2, now); y > 0 {
+					row.Translate(0, y)
+				}
+				row.Children(func() { a.commentRow(c.Key("row"), cs, &latest[i], now) })
+				a.keyedRowLaid(list, id, row.LayoutBounds().H)
 			}
 			if cs.loading {
 				a.mk.comments = time.Now()

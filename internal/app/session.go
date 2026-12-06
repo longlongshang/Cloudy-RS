@@ -23,9 +23,17 @@ var sessionPath = func() (string, error) {
 	return filepath.Join(dir, "session.json"), nil
 }
 
+// playbackSession keeps the queue and its playlist source in the same file.
+type playbackSession struct {
+	player.Session
+	Playlist *resumeSource `json:"playlist,omitempty"`
+}
+
 // saveSession keeps where playback is, if it moved on since last kept,
 // and drops the kept file once the queue is emptied.
 func (a *app) saveSession() {
+	a.followResume()
+	a.saveResume()
 	s, ok := a.pl.Session()
 	if !ok {
 		if len(a.pl.Queue()) == 0 && a.savedSession != "" {
@@ -39,7 +47,11 @@ func (a *app) saveSession() {
 		}
 		return
 	}
-	b, err := json.Marshal(s)
+	snapshot := playbackSession{Session: s}
+	if r := &a.resume; s.Radio == "" && r.from > 0 && r.gen == a.pl.RadioGeneration() {
+		snapshot.Playlist = &resumeSource{ID: r.from, Songs: r.songs}
+	}
+	b, err := json.Marshal(snapshot)
 	if err != nil || string(b) == a.savedSession {
 		return
 	}
@@ -97,12 +109,20 @@ func (a *app) restoreSession() {
 	if err != nil {
 		return
 	}
-	var s player.Session
+	var s playbackSession
 	if json.Unmarshal(b, &s) != nil {
 		return
 	}
 	a.savedSession = string(b)
-	a.pl.Restore(s)
+	if !a.pl.Restore(s.Session) {
+		return
+	}
+	a.loadResume()
+	r := &a.resume
+	r.from, r.songs, r.gen = 0, nil, a.pl.RadioGeneration()
+	if p := s.Playlist; s.Radio == "" && p != nil && p.ID > 0 && len(p.Songs) > 0 {
+		r.from, r.songs = p.ID, p.Songs
+	}
 	// Kept from the last run, the songs say what the listener could play
 	// then: a membership renewed since lets them play more.
 	a.recheckQueue(true)

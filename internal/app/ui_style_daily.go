@@ -100,11 +100,19 @@ func (a *app) recommendedGrid(c *ui.Context) {
 	cols := a.columns(c, 168)
 	// 私人雷达 shows in the radars' section, under this one.
 	recs := slices.DeleteFunc(slices.Clone(a.recPlaylists), func(pl netease.Playlist) bool { return isRadar(pl.ID) })
-	recs = recs[:min(len(recs), cols*2)]
-	ui.Grid(c).Columns(cols).GapX(20).GapY(28).Children(func() {
-		for i := range recs {
-			a.playlistCard(c.Key(recs[i].ID), &recs[i])
+	// Two rows of them, and all NetEase picked unfolded: 20 a day, the
+	// radars among them.
+	open := a.recOpen
+	ui.Row(c.Key("daily-head")).AlignItems(ui.Center).Gap(10).Margin(34, 0, 14, 0).Children(func() {
+		ui.Text(c, "今日为你推荐").FontSize(19).FontWeight(700).LetterSpacing(-0.3)
+		ui.Box(c).Grow(1)
+		if len(recs) > cols*2 && a.foldButton(c, open, len(recs)) {
+			a.recOpen = !open
 		}
+	})
+	grid := func(c *ui.Context) ui.Element { return ui.Grid(c).Columns(cols).GapX(20).GapY(28) }
+	a.foldGrid(c, "daily", open, len(recs), cols*2, 28, grid, func(c *ui.Context, i int) {
+		a.playlistCard(c.Key(recs[i].ID), &recs[i])
 	})
 }
 

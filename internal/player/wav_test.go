@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -189,5 +190,58 @@ func TestOpenLocalWAV(t *testing.T) {
 	defer s.Close()
 	if st.Type != "wav" || st.Level != "lossless" || s.SampleRate() != 96000 {
 		t.Fatalf("stream %+v, rate %d", st, s.SampleRate())
+	}
+}
+
+// A WAV or an AIFF whose header says a rate or a channel count no file has
+// is refused at once: the audio output would size its buffers by it and
+// crash the app (1.4.5 review 3.3).
+func TestBrokenPCMHeaderRefused(t *testing.T) {
+	open := func(name string, b []byte) error {
+		path := filepath.Join(t.TempDir(), name)
+		os.WriteFile(path, b, 0o644)
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		s, err := openStream(opened(f, int64(len(b))), 1000)
+		if err == nil {
+			s.Close()
+		}
+		return err
+	}
+	le, be := binary.LittleEndian, binary.BigEndian
+	wav := func(change func(fmt []byte)) []byte {
+		b := wavFile(2, 16, false, false, 8000)
+		change(b[bytes.Index(b, []byte("fmt "))+8:])
+		return b
+	}
+	cases := map[string][]byte{
+		"wav rate": wav(func(f []byte) { le.PutUint32(f[4:], 0xffffffff) }),
+		"wav channels": wav(func(f []byte) {
+			le.PutUint16(f[2:], 4096)
+			le.PutUint16(f[12:], 4096*2) // the align to match
+		}),
+	}
+	for _, rate := range []float64{1 << 47, 1e300} {
+		b := aiffFile(2, 16, "NONE", 8000)
+		copy(b[bytes.Index(b, []byte("COMM"))+8+8:], putExtended80(rate))
+		cases[fmt.Sprintf("aiff rate %g", rate)] = b
+	}
+	b := aiffFile(2, 16, "NONE", 8000)
+	be.PutUint16(b[bytes.Index(b, []byte("COMM"))+8:], 0x7fff)
+	cases["aiff channels"] = b
+	for name, b := range cases {
+		if err := open(name+".bin", b); err == nil || !unplayable(err) {
+			t.Errorf("%s: %v, want it skipped as unplayable", name, err)
+		}
+	}
+	// The real ones still open.
+	if err := open("ok.wav", wavFile(2, 16, false, false, 8000)); err != nil {
+		t.Errorf("a good WAV: %v", err)
+	}
+	if err := open("ok.aiff", aiffFile(2, 16, "NONE", 8000)); err != nil {
+		t.Errorf("a good AIFF: %v", err)
 	}
 }
