@@ -22,7 +22,7 @@
 
 ## 本分支说明 (feat/apple-music-lyrics)
 
-**基线版本**：当前分支已同步合并上游原项目 [nya-owo/cloudy](https://github.com/nya-owo/cloudy) 至 **v1.4.2**，并同步 `upstream/main` 的后续提交至 [`95b6bb2`](https://github.com/nya-owo/cloudy/commit/95b6bb2)。
+**基线版本**：当前分支已同步合并上游原项目 [nya-owo/cloudy](https://github.com/nya-owo/cloudy) 至 **v1.4.6**，并同步 `upstream/main` 的后续提交至 [`6a96008`](https://github.com/nya-owo/cloudy/commit/6a96008)。
 
 ### 核心改动
 
@@ -32,7 +32,7 @@
 
 ### 下载与使用
 
-前往 [本仓库 Releases](https://github.com/longlongshang/cloudy/releases) 下载，已发布的歌词版为 [v1.4.2-apple-lyrics](https://github.com/longlongshang/cloudy/releases/tag/v1.4.2-apple-lyrics)，提供 Windows x64 便携版与安装包：
+前往 [本仓库 Releases](https://github.com/longlongshang/cloudy/releases) 查看已发布的歌词版，提供 Windows x64 便携版与安装包。本次同步的 v1.4.6 歌词版尚未发布。
 
 - **便携版（ZIP）**：解压全部文件后直接运行 `Cloudy.exe`，保留同目录的字体和图标资源。
 - **安装包（EXE）**：运行安装程序，按向导完成安装后启动 Cloudy。
