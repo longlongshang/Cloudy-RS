@@ -64,7 +64,8 @@ type sleepState struct {
 type shortcutState struct {
 	bound  map[string]string // the global key registered for each action
 	held   []string          // the global keys held, to let them go
-	taken  int               // how many global keys other apps hold
+	taken  map[string]bool   // the actions all of whose keys other apps hold
+	holder string            // who holds them, as said to the listener, or "" when it is not known
 	setup  shortcutEditor
 	paused bool             // the global keys and menu keys are let go, for a recording
 	items  []*mygo.MenuItem // the menu items with keys of their own
@@ -77,6 +78,9 @@ type settingsView struct {
 	confirming string
 	confirmAt  time.Time
 	open       bool
+	// fromNp is whether Now Playing's gear opened them, where the category
+	// chosen is kept for the gear (keepNpGear).
+	fromNp bool
 	// drawn is whether the pane was drawn last frame, its exit included:
 	// its switches keep the cover's color until it is gone (#97).
 	drawn  bool
@@ -90,9 +94,12 @@ type settingsView struct {
 	dirty        bool                   // a slider moved, and the settings are not kept yet
 	accentDraft  accentPick             // the color well open, and the color it shows
 	fontPick     fontPicker             // the dialog of the system's fonts
+	fontLang     int                    // the language of the fonts the settings show (fontLangs)
 	confirmGlass bool                   // asking before enabling global liquid glass
 	materialOpen bool                   // the parts of the material show, to set each
+	latentOpen   bool                   // the rows that set 隐现 out show
 	thumbs       map[string]*sceneThumb // the backdrops' pictures on their cards
 	preview      npPreview              // Now Playing in small, at the head of its page
+	viewTop      float32                // the top of the page's view, as last laid out
 	glassPv      npPreview              // the glass in small, over the two sliders that set it
 }

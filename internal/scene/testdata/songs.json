@@ -1,0 +1,4389 @@
+[
+ {
+  "id": 1842025914,
+  "name": "这世界那么多人",
+  "artist": "莫文蔚",
+  "styles": [
+   "原声带-电影原声",
+   "流行-华语流行"
+  ],
+  "moods": [
+   "浪漫",
+   "平静",
+   "悲伤"
+  ],
+  "bpm": 72,
+  "bpmWiki": 72,
+  "energy": 0.518,
+  "cover": {
+   "L": 0.435,
+   "S": 0.571,
+   "warm": 0.999,
+   "photo": 0.503
+  },
+  "lang": "zh",
+  "density": 0.338,
+  "group": 0,
+  "expect": 0,
+  "batch": 1,
+  "sections": [
+   {
+    "s": 0,
+    "e": 18.8,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 18.8,
+    "e": 38,
+    "chorus": false,
+    "e01": 0.473
+   },
+   {
+    "s": 38,
+    "e": 58,
+    "chorus": true,
+    "e01": 0.476
+   },
+   {
+    "s": 58,
+    "e": 78.2,
+    "chorus": true,
+    "e01": 0.581
+   },
+   {
+    "s": 78.2,
+    "e": 99,
+    "chorus": true,
+    "e01": 0.683
+   },
+   {
+    "s": 99,
+    "e": 119.1,
+    "chorus": true,
+    "e01": 0.853
+   },
+   {
+    "s": 119.1,
+    "e": 138.7,
+    "chorus": true,
+    "e01": 0.585
+   },
+   {
+    "s": 138.7,
+    "e": 158.9,
+    "chorus": true,
+    "e01": 0.644
+   },
+   {
+    "s": 158.9,
+    "e": 177.9,
+    "chorus": true,
+    "e01": 0.777
+   },
+   {
+    "s": 177.9,
+    "e": 198.4,
+    "chorus": true,
+    "e01": 0.857
+   },
+   {
+    "s": 198.4,
+    "e": 215.6,
+    "chorus": true,
+    "e01": 0.829
+   },
+   {
+    "s": 215.6,
+    "e": 235.8,
+    "chorus": false,
+    "e01": 0.924
+   },
+   {
+    "s": 235.8,
+    "e": 254.3,
+    "chorus": false,
+    "e01": 0.539
+   },
+   {
+    "s": 254.3,
+    "e": 285.9,
+    "chorus": false,
+    "e01": 0.179
+   }
+  ]
+ },
+ {
+  "id": 643034,
+  "name": "風になる",
+  "artist": "つじあやの",
+  "styles": [
+   "流行-日本流行"
+  ],
+  "moods": [
+   "放松",
+   "欢快"
+  ],
+  "bpm": 134,
+  "bpmWiki": 134,
+  "energy": 0.635,
+  "cover": {
+   "L": 0.502,
+   "S": 0.467,
+   "warm": 0.605,
+   "photo": 0.707
+  },
+  "lang": "ja",
+  "density": 0.558,
+  "group": 1,
+  "expect": 1,
+  "batch": 1,
+  "sections": [
+   {
+    "s": 0,
+    "e": 17.8,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 17.8,
+    "e": 39.6,
+    "chorus": false,
+    "e01": 0.825
+   },
+   {
+    "s": 39.6,
+    "e": 61.7,
+    "chorus": false,
+    "e01": 0.851
+   },
+   {
+    "s": 61.7,
+    "e": 84.3,
+    "chorus": false,
+    "e01": 0.934
+   },
+   {
+    "s": 84.3,
+    "e": 100.3,
+    "chorus": false,
+    "e01": 0.883
+   },
+   {
+    "s": 100.3,
+    "e": 122.3,
+    "chorus": false,
+    "e01": 0.843
+   },
+   {
+    "s": 122.3,
+    "e": 144.9,
+    "chorus": false,
+    "e01": 0.9
+   },
+   {
+    "s": 144.9,
+    "e": 186.8,
+    "chorus": false,
+    "e01": 0.906
+   },
+   {
+    "s": 186.8,
+    "e": 209.2,
+    "chorus": false,
+    "e01": 0.803
+   },
+   {
+    "s": 209.2,
+    "e": 276.6,
+    "chorus": true,
+    "e01": 0.741
+   }
+  ]
+ },
+ {
+  "id": 28457573,
+  "name": "Merry Go Round",
+  "artist": "久石譲",
+  "styles": [
+   "二次元-动漫原声"
+  ],
+  "moods": [
+   "平静"
+  ],
+  "bpm": 92,
+  "bpmWiki": 92,
+  "energy": 0.118,
+  "cover": {
+   "L": 0.481,
+   "S": 0.472,
+   "warm": 0.885,
+   "photo": 0.693
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 0,
+  "expect": 0,
+  "batch": 1,
+  "sections": [
+   {
+    "s": 0,
+    "e": 19.7,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 19.7,
+    "e": 39.4,
+    "chorus": false,
+    "e01": 0.353
+   },
+   {
+    "s": 39.4,
+    "e": 59.1,
+    "chorus": false,
+    "e01": 0.399
+   },
+   {
+    "s": 59.1,
+    "e": 78.8,
+    "chorus": false,
+    "e01": 0.586
+   },
+   {
+    "s": 78.8,
+    "e": 98.5,
+    "chorus": false,
+    "e01": 0.561
+   },
+   {
+    "s": 98.5,
+    "e": 118.2,
+    "chorus": false,
+    "e01": 0.662
+   },
+   {
+    "s": 118.2,
+    "e": 137.9,
+    "chorus": false,
+    "e01": 0.751
+   },
+   {
+    "s": 137.9,
+    "e": 157.6,
+    "chorus": false,
+    "e01": 0.643
+   },
+   {
+    "s": 157.6,
+    "e": 177.3,
+    "chorus": false,
+    "e01": 0.439
+   },
+   {
+    "s": 177.3,
+    "e": 197,
+    "chorus": false,
+    "e01": 0.495
+   },
+   {
+    "s": 197,
+    "e": 216.7,
+    "chorus": false,
+    "e01": 0.437
+   },
+   {
+    "s": 216.7,
+    "e": 236.4,
+    "chorus": false,
+    "e01": 0.275
+   }
+  ]
+ },
+ {
+  "id": 1856963457,
+  "name": "Midnight Call",
+  "artist": "ぜったくん/kojikoji",
+  "styles": [
+   "流行-日本流行"
+  ],
+  "moods": [
+   "欢快"
+  ],
+  "bpm": 131,
+  "bpmWiki": 131,
+  "energy": 0.671,
+  "cover": {
+   "L": 0.45,
+   "S": 0.561,
+   "warm": 0.32,
+   "photo": 0.732
+  },
+  "lang": "ja",
+  "density": 0.728,
+  "group": 1,
+  "expect": 1,
+  "batch": 1,
+  "sections": [
+   {
+    "s": 0,
+    "e": 18.7,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 18.7,
+    "e": 37.2,
+    "chorus": true,
+    "e01": 0.919
+   },
+   {
+    "s": 37.2,
+    "e": 54.1,
+    "chorus": false,
+    "e01": 0.884
+   },
+   {
+    "s": 54.1,
+    "e": 70.5,
+    "chorus": false,
+    "e01": 0.842
+   },
+   {
+    "s": 70.5,
+    "e": 88.8,
+    "chorus": false,
+    "e01": 0.696
+   },
+   {
+    "s": 88.8,
+    "e": 107.2,
+    "chorus": true,
+    "e01": 0.919
+   },
+   {
+    "s": 107.2,
+    "e": 134.3,
+    "chorus": true,
+    "e01": 0.814
+   },
+   {
+    "s": 134.3,
+    "e": 151.5,
+    "chorus": false,
+    "e01": 0.846
+   },
+   {
+    "s": 151.5,
+    "e": 169.9,
+    "chorus": false,
+    "e01": 0.907
+   },
+   {
+    "s": 169.9,
+    "e": 188.4,
+    "chorus": true,
+    "e01": 0.939
+   },
+   {
+    "s": 188.4,
+    "e": 210.3,
+    "chorus": false,
+    "e01": 0.785
+   }
+  ]
+ },
+ {
+  "id": 1478329122,
+  "name": "Someone In The Crowd (From \"La La Land\" Soundtrack)",
+  "artist": "Emma Stone/Callie Hernandez/Sonoya Mizuno/Jessica Rothe",
+  "styles": [
+   "原声带-电影原声",
+   "流行-欧美流行"
+  ],
+  "moods": [
+   "放松"
+  ],
+  "bpm": 127,
+  "bpmWiki": 127,
+  "energy": 0.659,
+  "cover": {
+   "L": 0.647,
+   "S": 0.251,
+   "warm": 0.09,
+   "photo": 0.49
+  },
+  "lang": "en",
+  "density": 0.629,
+  "group": 1,
+  "expect": 1,
+  "batch": 1,
+  "sections": [
+   {
+    "s": 0,
+    "e": 19.2,
+    "chorus": false,
+    "e01": 0.006
+   },
+   {
+    "s": 19.2,
+    "e": 37.6,
+    "chorus": false,
+    "e01": 0.773
+   },
+   {
+    "s": 37.6,
+    "e": 54.1,
+    "chorus": false,
+    "e01": 0.855
+   },
+   {
+    "s": 54.1,
+    "e": 87.5,
+    "chorus": false,
+    "e01": 0.628
+   },
+   {
+    "s": 87.5,
+    "e": 148.5,
+    "chorus": false,
+    "e01": 0.813
+   },
+   {
+    "s": 148.5,
+    "e": 165.7,
+    "chorus": false,
+    "e01": 0.15
+   },
+   {
+    "s": 165.7,
+    "e": 227.4,
+    "chorus": false,
+    "e01": 0.082
+   },
+   {
+    "s": 227.4,
+    "e": 259.4,
+    "chorus": false,
+    "e01": 0.839
+   }
+  ]
+ },
+ {
+  "id": 1969320038,
+  "name": "三拜红尘凉",
+  "artist": "尹昔眠",
+  "styles": [
+   "国风-国风流行",
+   "国风-国风戏腔",
+   "流行-华语流行"
+  ],
+  "moods": [
+   "苦情",
+   "活力",
+   "孤独",
+   "欢快",
+   "家务",
+   "通勤"
+  ],
+  "bpm": 68,
+  "bpmWiki": 68,
+  "energy": 0.553,
+  "cover": {
+   "L": 0.273,
+   "S": 0.38,
+   "warm": -0.14,
+   "photo": 0.343
+  },
+  "lang": "zh",
+  "density": 0.706,
+  "group": 1,
+  "expect": 1,
+  "batch": 1,
+  "sections": [
+   {
+    "s": 0,
+    "e": 18,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 18,
+    "e": 35.4,
+    "chorus": true,
+    "e01": 0.65
+   },
+   {
+    "s": 35.4,
+    "e": 53.5,
+    "chorus": true,
+    "e01": 0.802
+   },
+   {
+    "s": 53.5,
+    "e": 83.8,
+    "chorus": true,
+    "e01": 0.865
+   },
+   {
+    "s": 83.8,
+    "e": 101.3,
+    "chorus": true,
+    "e01": 0.708
+   },
+   {
+    "s": 101.3,
+    "e": 118.2,
+    "chorus": true,
+    "e01": 0.805
+   },
+   {
+    "s": 118.2,
+    "e": 135.2,
+    "chorus": true,
+    "e01": 0.906
+   },
+   {
+    "s": 135.2,
+    "e": 153.1,
+    "chorus": true,
+    "e01": 0.824
+   },
+   {
+    "s": 153.1,
+    "e": 177,
+    "chorus": false,
+    "e01": 0.829
+   }
+  ]
+ },
+ {
+  "id": 1333144056,
+  "name": "Apex",
+  "artist": "Far Out",
+  "styles": [
+   "电子-未来贝斯",
+   "电子-陷阱舞曲"
+  ],
+  "moods": [
+   "活力",
+   "狂欢"
+  ],
+  "bpm": 152,
+  "bpmWiki": 152,
+  "energy": 0.965,
+  "cover": {
+   "L": 0.193,
+   "S": 0.268,
+   "warm": 0.165,
+   "photo": 0.215
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 2,
+  "expect": 2,
+  "batch": 1,
+  "sections": [
+   {
+    "s": 0,
+    "e": 20.7,
+    "chorus": false,
+    "e01": 0.015
+   },
+   {
+    "s": 20.7,
+    "e": 41.4,
+    "chorus": false,
+    "e01": 0.808
+   },
+   {
+    "s": 41.4,
+    "e": 62.1,
+    "chorus": false,
+    "e01": 0.91
+   },
+   {
+    "s": 62.1,
+    "e": 82.8,
+    "chorus": false,
+    "e01": 0.972
+   },
+   {
+    "s": 82.8,
+    "e": 103.5,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 103.5,
+    "e": 124.2,
+    "chorus": false,
+    "e01": 0.805
+   },
+   {
+    "s": 124.2,
+    "e": 144.9,
+    "chorus": false,
+    "e01": 0.723
+   },
+   {
+    "s": 144.9,
+    "e": 165.6,
+    "chorus": false,
+    "e01": 0.893
+   },
+   {
+    "s": 165.6,
+    "e": 186.3,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 186.3,
+    "e": 207,
+    "chorus": false,
+    "e01": 0.846
+   }
+  ]
+ },
+ {
+  "id": 1961805370,
+  "name": "You are the Miserable",
+  "artist": "t+pazolite",
+  "styles": [
+   "二次元-游戏音乐"
+  ],
+  "moods": [],
+  "bpm": 81,
+  "bpmWiki": 81,
+  "energy": 0.871,
+  "cover": {
+   "L": 0.623,
+   "S": 0.363,
+   "warm": 0.767,
+   "photo": 0.597
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 2,
+  "expect": 2,
+  "batch": 1,
+  "sections": [
+   {
+    "s": 0,
+    "e": 20.5,
+    "chorus": false,
+    "e01": 0.158
+   },
+   {
+    "s": 20.5,
+    "e": 41,
+    "chorus": false,
+    "e01": 0.926
+   },
+   {
+    "s": 41,
+    "e": 61.4,
+    "chorus": false,
+    "e01": 0.961
+   },
+   {
+    "s": 61.4,
+    "e": 81.9,
+    "chorus": false,
+    "e01": 0.896
+   },
+   {
+    "s": 81.9,
+    "e": 102.4,
+    "chorus": false,
+    "e01": 0.979
+   },
+   {
+    "s": 102.4,
+    "e": 122.9,
+    "chorus": false,
+    "e01": 0.929
+   },
+   {
+    "s": 122.9,
+    "e": 143.4,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 143.4,
+    "e": 163.9,
+    "chorus": false,
+    "e01": 0.673
+   }
+  ]
+ },
+ {
+  "id": 2034742057,
+  "name": "アイドル",
+  "artist": "YOASOBI",
+  "styles": [
+   "二次元-动漫原声",
+   "流行-日本流行",
+   "流行-流行舞曲"
+  ],
+  "moods": [
+   "狂欢",
+   "放松",
+   "欢快",
+   "热血励志"
+  ],
+  "bpm": 166,
+  "bpmWiki": 166,
+  "energy": 0.918,
+  "cover": {
+   "L": 0.337,
+   "S": 0.564,
+   "warm": -0.592,
+   "photo": 0.916
+  },
+  "lang": "ja",
+  "density": 0.832,
+  "group": 3,
+  "expect": 3,
+  "batch": 1,
+  "sections": [
+   {
+    "s": 0,
+    "e": 17.2,
+    "chorus": false,
+    "e01": 0.189
+   },
+   {
+    "s": 17.2,
+    "e": 34.3,
+    "chorus": false,
+    "e01": 0.983
+   },
+   {
+    "s": 34.3,
+    "e": 52.6,
+    "chorus": false,
+    "e01": 0.964
+   },
+   {
+    "s": 52.6,
+    "e": 69.8,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 69.8,
+    "e": 87,
+    "chorus": false,
+    "e01": 0.974
+   },
+   {
+    "s": 87,
+    "e": 103.8,
+    "chorus": false,
+    "e01": 0.949
+   },
+   {
+    "s": 103.8,
+    "e": 121.5,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 121.5,
+    "e": 137.7,
+    "chorus": false,
+    "e01": 0.958
+   },
+   {
+    "s": 137.7,
+    "e": 154.3,
+    "chorus": false,
+    "e01": 0.987
+   },
+   {
+    "s": 154.3,
+    "e": 171.1,
+    "chorus": false,
+    "e01": 0.828
+   },
+   {
+    "s": 171.1,
+    "e": 188.9,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 188.9,
+    "e": 213.2,
+    "chorus": false,
+    "e01": 0.963
+   }
+  ]
+ },
+ {
+  "id": 423228325,
+  "name": "Closer",
+  "artist": "The Chainsmokers/Halsey",
+  "styles": [
+   "电子-未来贝斯",
+   "流行-欧美流行"
+  ],
+  "moods": [
+   "活力",
+   "KTV",
+   "夜店",
+   "婚礼",
+   "酒吧",
+   "旅游",
+   "放松",
+   "欢快",
+   "有氧",
+   "家务"
+  ],
+  "bpm": 94,
+  "bpmWiki": 94,
+  "energy": 0.894,
+  "cover": {
+   "L": 0.777,
+   "S": 0.079,
+   "warm": 0.157,
+   "photo": 0.264
+  },
+  "lang": "en",
+  "density": 0.551,
+  "group": 3,
+  "expect": 3,
+  "batch": 1,
+  "sections": [
+   {
+    "s": 0,
+    "e": 16.7,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 16.7,
+    "e": 32.7,
+    "chorus": false,
+    "e01": 0.754
+   },
+   {
+    "s": 32.7,
+    "e": 50.2,
+    "chorus": true,
+    "e01": 0.859
+   },
+   {
+    "s": 50.2,
+    "e": 67.5,
+    "chorus": true,
+    "e01": 0.906
+   },
+   {
+    "s": 67.5,
+    "e": 87.6,
+    "chorus": true,
+    "e01": 0.942
+   },
+   {
+    "s": 87.6,
+    "e": 105.4,
+    "chorus": false,
+    "e01": 0.816
+   },
+   {
+    "s": 105.4,
+    "e": 125.8,
+    "chorus": true,
+    "e01": 0.85
+   },
+   {
+    "s": 125.8,
+    "e": 143.3,
+    "chorus": true,
+    "e01": 0.936
+   },
+   {
+    "s": 143.3,
+    "e": 168.4,
+    "chorus": true,
+    "e01": 0.953
+   },
+   {
+    "s": 168.4,
+    "e": 186.2,
+    "chorus": true,
+    "e01": 0.904
+   },
+   {
+    "s": 186.2,
+    "e": 219.2,
+    "chorus": true,
+    "e01": 1
+   },
+   {
+    "s": 219.2,
+    "e": 245,
+    "chorus": false,
+    "e01": 0.753
+   }
+  ]
+ },
+ {
+  "id": 1306719399,
+  "name": "Call Me Maybe (Radio Edit)",
+  "artist": "Radio Edit",
+  "styles": [
+   "电子"
+  ],
+  "moods": [
+   "活力"
+  ],
+  "bpm": 120,
+  "bpmWiki": 120,
+  "energy": 0.859,
+  "cover": {
+   "L": 0.915,
+   "S": 0.145,
+   "warm": 0.425,
+   "photo": 0.231
+  },
+  "lang": "en",
+  "density": 0.703,
+  "group": 2,
+  "expect": 3,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 16.5,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 16.5,
+    "e": 33,
+    "chorus": true,
+    "e01": 0.801
+   },
+   {
+    "s": 33,
+    "e": 51,
+    "chorus": true,
+    "e01": 0.984
+   },
+   {
+    "s": 51,
+    "e": 68.5,
+    "chorus": true,
+    "e01": 0.901
+   },
+   {
+    "s": 68.5,
+    "e": 85.2,
+    "chorus": false,
+    "e01": 0.866
+   },
+   {
+    "s": 85.2,
+    "e": 102.9,
+    "chorus": true,
+    "e01": 0.965
+   },
+   {
+    "s": 102.9,
+    "e": 120.5,
+    "chorus": true,
+    "e01": 0.998
+   },
+   {
+    "s": 120.5,
+    "e": 144.9,
+    "chorus": true,
+    "e01": 0.951
+   },
+   {
+    "s": 144.9,
+    "e": 163.2,
+    "chorus": true,
+    "e01": 0.935
+   },
+   {
+    "s": 163.2,
+    "e": 180.4,
+    "chorus": true,
+    "e01": 1
+   },
+   {
+    "s": 180.4,
+    "e": 192.2,
+    "chorus": true,
+    "e01": 0.657
+   }
+  ]
+ },
+ {
+  "id": 1357816321,
+  "name": "Cordeiro De Nanã",
+  "artist": "Os Tincoãs",
+  "styles": [
+   "流行"
+  ],
+  "moods": [
+   "悲伤",
+   "自信"
+  ],
+  "bpm": 115,
+  "bpmWiki": 115,
+  "energy": 0.365,
+  "cover": {
+   "L": 0.398,
+   "S": 0.541,
+   "warm": 0.827,
+   "photo": 0.575
+  },
+  "lang": "zh",
+  "density": 0.423,
+  "group": 0,
+  "expect": 1,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 19.5,
+    "chorus": true,
+    "e01": 0
+   },
+   {
+    "s": 19.5,
+    "e": 35.9,
+    "chorus": true,
+    "e01": 0.673
+   },
+   {
+    "s": 35.9,
+    "e": 55.4,
+    "chorus": false,
+    "e01": 0.767
+   },
+   {
+    "s": 55.4,
+    "e": 72.6,
+    "chorus": false,
+    "e01": 0.753
+   },
+   {
+    "s": 72.6,
+    "e": 92.1,
+    "chorus": true,
+    "e01": 0.769
+   },
+   {
+    "s": 92.1,
+    "e": 111.2,
+    "chorus": false,
+    "e01": 0.788
+   },
+   {
+    "s": 111.2,
+    "e": 127.8,
+    "chorus": false,
+    "e01": 0.761
+   },
+   {
+    "s": 127.8,
+    "e": 147,
+    "chorus": true,
+    "e01": 0.777
+   },
+   {
+    "s": 147,
+    "e": 163.2,
+    "chorus": true,
+    "e01": 0.837
+   },
+   {
+    "s": 163.2,
+    "e": 178,
+    "chorus": true,
+    "e01": 0.147
+   }
+  ]
+ },
+ {
+  "id": 1435790584,
+  "name": "Deathbed",
+  "artist": "Alex Lenard",
+  "styles": [
+   "流行"
+  ],
+  "moods": [
+   "酒吧",
+   "放松"
+  ],
+  "bpm": 71,
+  "bpmWiki": 71,
+  "energy": 0.412,
+  "cover": {
+   "L": 0.349,
+   "S": 0.359,
+   "warm": -0.34,
+   "photo": 0.427
+  },
+  "lang": "en",
+  "density": 0.828,
+  "group": 0,
+  "expect": 0,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 17.5,
+    "chorus": true,
+    "e01": 0
+   },
+   {
+    "s": 17.5,
+    "e": 34.5,
+    "chorus": false,
+    "e01": 0.852
+   },
+   {
+    "s": 34.5,
+    "e": 51,
+    "chorus": false,
+    "e01": 0.849
+   },
+   {
+    "s": 51,
+    "e": 70,
+    "chorus": true,
+    "e01": 0.787
+   },
+   {
+    "s": 70,
+    "e": 86,
+    "chorus": false,
+    "e01": 0.711
+   },
+   {
+    "s": 86,
+    "e": 104,
+    "chorus": false,
+    "e01": 0.845
+   },
+   {
+    "s": 104,
+    "e": 120,
+    "chorus": true,
+    "e01": 0.812
+   },
+   {
+    "s": 120,
+    "e": 137,
+    "chorus": true,
+    "e01": 0.625
+   },
+   {
+    "s": 137,
+    "e": 174.3,
+    "chorus": true,
+    "e01": 0.444
+   }
+  ]
+ },
+ {
+  "id": 1859401485,
+  "name": "Monster",
+  "artist": "YOASOBI",
+  "styles": [
+   "流行-流行舞曲"
+  ],
+  "moods": [
+   "活力",
+   "KTV",
+   "狂欢",
+   "欢快"
+  ],
+  "bpm": 84,
+  "bpmWiki": 84,
+  "energy": 0.882,
+  "cover": {
+   "L": 0.064,
+   "S": 0.858,
+   "warm": 0.715,
+   "photo": 0.13
+  },
+  "lang": "en",
+  "density": 0.794,
+  "group": 3,
+  "expect": 3,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 16.1,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 16.1,
+    "e": 32.3,
+    "chorus": false,
+    "e01": 0.818
+   },
+   {
+    "s": 32.3,
+    "e": 49.3,
+    "chorus": false,
+    "e01": 0.967
+   },
+   {
+    "s": 49.3,
+    "e": 66.6,
+    "chorus": true,
+    "e01": 0.971
+   },
+   {
+    "s": 66.6,
+    "e": 85,
+    "chorus": false,
+    "e01": 0.943
+   },
+   {
+    "s": 85,
+    "e": 103,
+    "chorus": false,
+    "e01": 0.876
+   },
+   {
+    "s": 103,
+    "e": 119.6,
+    "chorus": false,
+    "e01": 0.861
+   },
+   {
+    "s": 119.6,
+    "e": 136.1,
+    "chorus": false,
+    "e01": 0.879
+   },
+   {
+    "s": 136.1,
+    "e": 154.2,
+    "chorus": false,
+    "e01": 0.778
+   },
+   {
+    "s": 154.2,
+    "e": 182,
+    "chorus": true,
+    "e01": 1
+   },
+   {
+    "s": 182,
+    "e": 205,
+    "chorus": false,
+    "e01": 0.971
+   }
+  ]
+ },
+ {
+  "id": 1890128737,
+  "name": "Dead Inside",
+  "artist": "АДЛИН",
+  "styles": [
+   "电子-Phonk"
+  ],
+  "moods": [
+   "活力",
+   "狂欢"
+  ],
+  "bpm": 127,
+  "bpmWiki": 127,
+  "energy": 0.518,
+  "cover": {
+   "L": 0.371,
+   "S": 0,
+   "warm": 0,
+   "photo": 0.459
+  },
+  "lang": "zh",
+  "density": 0.039,
+  "group": 2,
+  "expect": 2,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 17.1,
+    "chorus": false,
+    "e01": 0.021
+   },
+   {
+    "s": 17.1,
+    "e": 34.1,
+    "chorus": true,
+    "e01": 0.873
+   },
+   {
+    "s": 34.1,
+    "e": 51.1,
+    "chorus": true,
+    "e01": 0.872
+   },
+   {
+    "s": 51.1,
+    "e": 68.1,
+    "chorus": false,
+    "e01": 0.877
+   },
+   {
+    "s": 68.1,
+    "e": 85.2,
+    "chorus": true,
+    "e01": 0.788
+   },
+   {
+    "s": 85.2,
+    "e": 102.2,
+    "chorus": true,
+    "e01": 0.869
+   },
+   {
+    "s": 102.2,
+    "e": 125,
+    "chorus": true,
+    "e01": 0.766
+   }
+  ]
+ },
+ {
+  "id": 1953828422,
+  "name": "账号已注销",
+  "artist": "Strictlyviolin荀博/王朝",
+  "styles": [
+   "流行"
+  ],
+  "moods": [
+   "抑郁",
+   "思念",
+   "浪漫",
+   "放松",
+   "悲伤"
+  ],
+  "bpm": 85,
+  "bpmWiki": 85,
+  "energy": 0.824,
+  "cover": {
+   "L": 0.33,
+   "S": 0.379,
+   "warm": 0.133,
+   "photo": 0.521
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 0,
+  "expect": 0,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 21.5,
+    "chorus": false,
+    "e01": 0.083
+   },
+   {
+    "s": 21.5,
+    "e": 43.1,
+    "chorus": false,
+    "e01": 0.886
+   },
+   {
+    "s": 43.1,
+    "e": 64.6,
+    "chorus": false,
+    "e01": 0.821
+   },
+   {
+    "s": 64.6,
+    "e": 86.2,
+    "chorus": false,
+    "e01": 0.824
+   },
+   {
+    "s": 86.2,
+    "e": 107.7,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 107.7,
+    "e": 129.3,
+    "chorus": false,
+    "e01": 0.953
+   }
+  ]
+ },
+ {
+  "id": 2033431418,
+  "name": "Vois sur ton chemin",
+  "artist": "Bruno Coulais/Les Petits Chanteurs De Saint Marc",
+  "styles": [
+   "原声带-电影原声"
+  ],
+  "moods": [
+   "冥想",
+   "平静",
+   "放松"
+  ],
+  "bpm": 92,
+  "bpmWiki": 92,
+  "energy": 0.141,
+  "cover": {
+   "L": 0.379,
+   "S": 0.382,
+   "warm": 0.591,
+   "photo": 0.597
+  },
+  "lang": "zh",
+  "density": 0.499,
+  "group": 0,
+  "expect": 0,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 16.7,
+    "chorus": true,
+    "e01": 0
+   },
+   {
+    "s": 16.7,
+    "e": 32.7,
+    "chorus": true,
+    "e01": 0.523
+   },
+   {
+    "s": 32.7,
+    "e": 50.4,
+    "chorus": false,
+    "e01": 0.437
+   },
+   {
+    "s": 50.4,
+    "e": 66.4,
+    "chorus": true,
+    "e01": 0.61
+   },
+   {
+    "s": 66.4,
+    "e": 94.9,
+    "chorus": true,
+    "e01": 0.515
+   },
+   {
+    "s": 94.9,
+    "e": 114.9,
+    "chorus": true,
+    "e01": 0.549
+   },
+   {
+    "s": 114.9,
+    "e": 139.8,
+    "chorus": true,
+    "e01": 0.544
+   }
+  ]
+ },
+ {
+  "id": 21234462,
+  "name": "We Belong Together",
+  "artist": "Mariah Carey",
+  "styles": [
+   "R&B-当代R&B"
+  ],
+  "moods": [
+   "浪漫",
+   "放松",
+   "欢快"
+  ],
+  "bpm": 69,
+  "bpmWiki": 69,
+  "energy": 0.353,
+  "cover": {
+   "L": 0.384,
+   "S": 0.331,
+   "warm": 0.08,
+   "photo": 0.337
+  },
+  "lang": "en",
+  "density": 0.727,
+  "group": 1,
+  "expect": 1,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 17.8,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 17.8,
+    "e": 35.5,
+    "chorus": false,
+    "e01": 0.763
+   },
+   {
+    "s": 35.5,
+    "e": 51.8,
+    "chorus": false,
+    "e01": 0.773
+   },
+   {
+    "s": 51.8,
+    "e": 70,
+    "chorus": false,
+    "e01": 0.798
+   },
+   {
+    "s": 70,
+    "e": 90,
+    "chorus": true,
+    "e01": 0.813
+   },
+   {
+    "s": 90,
+    "e": 106.8,
+    "chorus": false,
+    "e01": 0.757
+   },
+   {
+    "s": 106.8,
+    "e": 124.6,
+    "chorus": false,
+    "e01": 0.776
+   },
+   {
+    "s": 124.6,
+    "e": 140.9,
+    "chorus": false,
+    "e01": 0.807
+   },
+   {
+    "s": 140.9,
+    "e": 158.3,
+    "chorus": true,
+    "e01": 0.816
+   },
+   {
+    "s": 158.3,
+    "e": 175.4,
+    "chorus": true,
+    "e01": 0.839
+   },
+   {
+    "s": 175.4,
+    "e": 201,
+    "chorus": true,
+    "e01": 0.446
+   }
+  ]
+ },
+ {
+  "id": 2611558270,
+  "name": "No Cap ( Phonk口水）",
+  "artist": "GuTs",
+  "styles": [
+   "电子-Phonk"
+  ],
+  "moods": [
+   "活力",
+   "狂欢",
+   "热血励志"
+  ],
+  "bpm": 115,
+  "bpmWiki": 115,
+  "energy": 1,
+  "cover": {
+   "L": 0.169,
+   "S": 0.733,
+   "warm": 0.587,
+   "photo": 0.505
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 2,
+  "expect": 2,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 19.5,
+    "chorus": false,
+    "e01": 0.098
+   },
+   {
+    "s": 19.5,
+    "e": 39,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 39,
+    "e": 58.6,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 58.6,
+    "e": 78.1,
+    "chorus": false,
+    "e01": 0.826
+   },
+   {
+    "s": 78.1,
+    "e": 97.6,
+    "chorus": false,
+    "e01": 0.959
+   },
+   {
+    "s": 97.6,
+    "e": 117.1,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 117.1,
+    "e": 136.7,
+    "chorus": false,
+    "e01": 0.96
+   }
+  ]
+ },
+ {
+  "id": 2624495089,
+  "name": "晴る",
+  "artist": "ヨルシカ",
+  "styles": [
+   "二次元-动漫原声",
+   "流行-日本流行"
+  ],
+  "moods": [
+   "思念",
+   "浪漫",
+   "活力",
+   "放松",
+   "欢快"
+  ],
+  "bpm": 101,
+  "bpmWiki": 101,
+  "energy": 0.882,
+  "cover": {
+   "L": 0.464,
+   "S": 0.611,
+   "warm": 1,
+   "photo": 0.708
+  },
+  "lang": "ja",
+  "density": 0.348,
+  "group": 3,
+  "expect": 1,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 17.5,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 17.5,
+    "e": 36.3,
+    "chorus": false,
+    "e01": 0.797
+   },
+   {
+    "s": 36.3,
+    "e": 54.2,
+    "chorus": false,
+    "e01": 0.861
+   },
+   {
+    "s": 54.2,
+    "e": 73.1,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 73.1,
+    "e": 93.7,
+    "chorus": true,
+    "e01": 0.883
+   },
+   {
+    "s": 93.7,
+    "e": 112.5,
+    "chorus": false,
+    "e01": 0.817
+   },
+   {
+    "s": 112.5,
+    "e": 133.7,
+    "chorus": false,
+    "e01": 0.848
+   },
+   {
+    "s": 133.7,
+    "e": 152.4,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 152.4,
+    "e": 187.8,
+    "chorus": false,
+    "e01": 0.777
+   },
+   {
+    "s": 187.8,
+    "e": 211.4,
+    "chorus": false,
+    "e01": 0.71
+   },
+   {
+    "s": 211.4,
+    "e": 230.1,
+    "chorus": false,
+    "e01": 0.975
+   },
+   {
+    "s": 230.1,
+    "e": 248.9,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 248.9,
+    "e": 272.6,
+    "chorus": true,
+    "e01": 0.697
+   }
+  ]
+ },
+ {
+  "id": 27595279,
+  "name": "Macarena",
+  "artist": "Los del Rio",
+  "styles": [
+   "流行-成人当代音乐"
+  ],
+  "moods": [
+   "活力"
+  ],
+  "bpm": 103,
+  "bpmWiki": 103,
+  "energy": 0.565,
+  "cover": {
+   "L": 0.409,
+   "S": 0.739,
+   "warm": 0.635,
+   "photo": 0.884
+  },
+  "lang": "en",
+  "density": 0.49,
+  "group": 3,
+  "expect": 3,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 17.6,
+    "chorus": false,
+    "e01": 0.001
+   },
+   {
+    "s": 17.6,
+    "e": 35,
+    "chorus": false,
+    "e01": 0.874
+   },
+   {
+    "s": 35,
+    "e": 60.1,
+    "chorus": false,
+    "e01": 0.886
+   },
+   {
+    "s": 60.1,
+    "e": 79,
+    "chorus": false,
+    "e01": 0.882
+   },
+   {
+    "s": 79,
+    "e": 121.2,
+    "chorus": true,
+    "e01": 0.842
+   },
+   {
+    "s": 121.2,
+    "e": 156.3,
+    "chorus": false,
+    "e01": 0.864
+   },
+   {
+    "s": 156.3,
+    "e": 214,
+    "chorus": false,
+    "e01": 0.864
+   }
+  ]
+ },
+ {
+  "id": 34045604,
+  "name": "Way down We Go",
+  "artist": "KALEO",
+  "styles": [
+   "摇滚-另类摇滚"
+  ],
+  "moods": [
+   "浪漫",
+   "酒吧",
+   "平静",
+   "放松",
+   "极限运动",
+   "举铁"
+  ],
+  "bpm": 82,
+  "bpmWiki": 82,
+  "energy": 0.824,
+  "cover": {
+   "L": 0.421,
+   "S": 0.287,
+   "warm": -0.061,
+   "photo": 0.271
+  },
+  "lang": "en",
+  "density": 0.378,
+  "group": 1,
+  "expect": 1,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 20.2,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 20.2,
+    "e": 37.9,
+    "chorus": false,
+    "e01": 0.944
+   },
+   {
+    "s": 37.9,
+    "e": 56.3,
+    "chorus": false,
+    "e01": 0.942
+   },
+   {
+    "s": 56.3,
+    "e": 73.8,
+    "chorus": false,
+    "e01": 0.942
+   },
+   {
+    "s": 73.8,
+    "e": 91,
+    "chorus": false,
+    "e01": 0.944
+   },
+   {
+    "s": 91,
+    "e": 110.3,
+    "chorus": true,
+    "e01": 0.976
+   },
+   {
+    "s": 110.3,
+    "e": 128.3,
+    "chorus": false,
+    "e01": 0.919
+   },
+   {
+    "s": 128.3,
+    "e": 151.2,
+    "chorus": false,
+    "e01": 0.901
+   },
+   {
+    "s": 151.2,
+    "e": 168.8,
+    "chorus": false,
+    "e01": 0.999
+   },
+   {
+    "s": 168.8,
+    "e": 185.5,
+    "chorus": false,
+    "e01": 0.999
+   },
+   {
+    "s": 185.5,
+    "e": 203.2,
+    "chorus": true,
+    "e01": 0.82
+   },
+   {
+    "s": 203.2,
+    "e": 219.6,
+    "chorus": false,
+    "e01": 0
+   }
+  ]
+ },
+ {
+  "id": 34380473,
+  "name": "color-X 3D",
+  "artist": "徐梦圆",
+  "styles": [
+   "电子"
+  ],
+  "moods": [
+   "学习",
+   "夜店",
+   "极限运动",
+   "举铁"
+  ],
+  "bpm": 95,
+  "bpmWiki": 95,
+  "energy": 0.141,
+  "cover": {
+   "L": 0.221,
+   "S": 0.591,
+   "warm": 0.251,
+   "photo": 0.72
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 2,
+  "expect": 2,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 20.3,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 20.3,
+    "e": 40.7,
+    "chorus": false,
+    "e01": 0.629
+   },
+   {
+    "s": 40.7,
+    "e": 61,
+    "chorus": false,
+    "e01": 0.588
+   },
+   {
+    "s": 61,
+    "e": 81.3,
+    "chorus": false,
+    "e01": 0.66
+   },
+   {
+    "s": 81.3,
+    "e": 101.6,
+    "chorus": false,
+    "e01": 0.698
+   },
+   {
+    "s": 101.6,
+    "e": 122,
+    "chorus": false,
+    "e01": 0.741
+   },
+   {
+    "s": 122,
+    "e": 142.3,
+    "chorus": false,
+    "e01": 0.577
+   },
+   {
+    "s": 142.3,
+    "e": 162.6,
+    "chorus": false,
+    "e01": 0.685
+   },
+   {
+    "s": 162.6,
+    "e": 182.9,
+    "chorus": false,
+    "e01": 0.689
+   },
+   {
+    "s": 182.9,
+    "e": 203.3,
+    "chorus": false,
+    "e01": 0.712
+   },
+   {
+    "s": 203.3,
+    "e": 223.6,
+    "chorus": false,
+    "e01": 0.751
+   },
+   {
+    "s": 223.6,
+    "e": 243.9,
+    "chorus": false,
+    "e01": 0.761
+   }
+  ]
+ },
+ {
+  "id": 400161903,
+  "name": "Flash Funk",
+  "artist": "英雄联盟/Marshmello",
+  "styles": [
+   "电子"
+  ],
+  "moods": [
+   "活力",
+   "欢快",
+   "极限运动",
+   "举铁"
+  ],
+  "bpm": 142,
+  "bpmWiki": 142,
+  "energy": 1,
+  "cover": {
+   "L": 0.225,
+   "S": 0.609,
+   "warm": -0.531,
+   "photo": 0.342
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 2,
+  "expect": 2,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 20.1,
+    "chorus": false,
+    "e01": 0.185
+   },
+   {
+    "s": 20.1,
+    "e": 40.3,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 40.3,
+    "e": 60.4,
+    "chorus": false,
+    "e01": 0.972
+   },
+   {
+    "s": 60.4,
+    "e": 80.5,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 80.5,
+    "e": 100.6,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 100.6,
+    "e": 120.8,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 120.8,
+    "e": 140.9,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 140.9,
+    "e": 161,
+    "chorus": false,
+    "e01": 0.988
+   },
+   {
+    "s": 161,
+    "e": 181.2,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 181.2,
+    "e": 201.3,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 201.3,
+    "e": 221.4,
+    "chorus": false,
+    "e01": 0.904
+   }
+  ]
+ },
+ {
+  "id": 426881502,
+  "name": "かたわれ時",
+  "artist": "RADWIMPS",
+  "styles": [
+   "二次元-动漫原声"
+  ],
+  "moods": [
+   "治愈"
+  ],
+  "bpm": 64,
+  "bpmWiki": 64,
+  "energy": 0.271,
+  "cover": {
+   "L": 0.309,
+   "S": 0.519,
+   "warm": -0.668,
+   "photo": 0.356
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 0,
+  "expect": 0,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 21,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 21,
+    "e": 42,
+    "chorus": false,
+    "e01": 0.255
+   },
+   {
+    "s": 42,
+    "e": 63,
+    "chorus": false,
+    "e01": 0.366
+   },
+   {
+    "s": 63,
+    "e": 84,
+    "chorus": false,
+    "e01": 0.212
+   },
+   {
+    "s": 84,
+    "e": 104.9,
+    "chorus": false,
+    "e01": 0.423
+   },
+   {
+    "s": 104.9,
+    "e": 125.9,
+    "chorus": false,
+    "e01": 0.681
+   },
+   {
+    "s": 125.9,
+    "e": 146.9,
+    "chorus": false,
+    "e01": 0.846
+   },
+   {
+    "s": 146.9,
+    "e": 167.9,
+    "chorus": false,
+    "e01": 0
+   }
+  ]
+ },
+ {
+  "id": 445063,
+  "name": "めぐる季節",
+  "artist": "井上あずみ",
+  "styles": [
+   "二次元-动漫原声",
+   "流行-日本流行"
+  ],
+  "moods": [
+   "浪漫",
+   "KTV",
+   "放松"
+  ],
+  "bpm": 104,
+  "bpmWiki": 104,
+  "energy": 0.082,
+  "cover": {
+   "L": 0.512,
+   "S": 0.123,
+   "warm": 0.074,
+   "photo": 0.573
+  },
+  "lang": "ja",
+  "density": 0.453,
+  "group": 0,
+  "expect": 0,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 20.3,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 20.3,
+    "e": 38.6,
+    "chorus": false,
+    "e01": 0.489
+   },
+   {
+    "s": 38.6,
+    "e": 56.8,
+    "chorus": false,
+    "e01": 0.547
+   },
+   {
+    "s": 56.8,
+    "e": 76.4,
+    "chorus": false,
+    "e01": 0.626
+   },
+   {
+    "s": 76.4,
+    "e": 113,
+    "chorus": false,
+    "e01": 0.596
+   },
+   {
+    "s": 113,
+    "e": 131.1,
+    "chorus": false,
+    "e01": 0.493
+   },
+   {
+    "s": 131.1,
+    "e": 149.2,
+    "chorus": false,
+    "e01": 0.555
+   },
+   {
+    "s": 149.2,
+    "e": 169.1,
+    "chorus": false,
+    "e01": 0.607
+   },
+   {
+    "s": 169.1,
+    "e": 207.3,
+    "chorus": false,
+    "e01": 0.496
+   }
+  ]
+ },
+ {
+  "id": 570064164,
+  "name": "哔哩哔哩 干杯!",
+  "artist": "童心",
+  "styles": [
+   "流行"
+  ],
+  "moods": [
+   "欢快"
+  ],
+  "bpm": 130,
+  "bpmWiki": 130,
+  "energy": 0,
+  "cover": {
+   "L": 0.982,
+   "S": 0.034,
+   "warm": 0.09,
+   "photo": 0.108
+  },
+  "lang": "zh",
+  "density": 0.425,
+  "group": 1,
+  "expect": 3,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 31.6,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 31.6,
+    "e": 49.8,
+    "chorus": false,
+    "e01": 0.498
+   },
+   {
+    "s": 49.8,
+    "e": 67.9,
+    "chorus": false,
+    "e01": 0.554
+   },
+   {
+    "s": 67.9,
+    "e": 84.8,
+    "chorus": false,
+    "e01": 0.605
+   },
+   {
+    "s": 84.8,
+    "e": 123.6,
+    "chorus": false,
+    "e01": 0.544
+   },
+   {
+    "s": 123.6,
+    "e": 145.7,
+    "chorus": false,
+    "e01": 0.588
+   },
+   {
+    "s": 145.7,
+    "e": 163.8,
+    "chorus": false,
+    "e01": 0.617
+   },
+   {
+    "s": 163.8,
+    "e": 182.4,
+    "chorus": false,
+    "e01": 0.617
+   },
+   {
+    "s": 182.4,
+    "e": 212.3,
+    "chorus": false,
+    "e01": 0.492
+   }
+  ]
+ },
+ {
+  "id": 758330,
+  "name": "駆け足マーチ",
+  "artist": "栗コーダーカルテット",
+  "styles": [
+   "二次元-动漫原声"
+  ],
+  "moods": [
+   "活力",
+   "欢快"
+  ],
+  "bpm": 162,
+  "bpmWiki": 162,
+  "energy": 0.059,
+  "cover": {
+   "L": 0.717,
+   "S": 0.295,
+   "warm": -0.053,
+   "photo": 0.527
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 0,
+  "expect": 1,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 20.4,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 20.4,
+    "e": 40.8,
+    "chorus": false,
+    "e01": 0.665
+   },
+   {
+    "s": 40.8,
+    "e": 61.2,
+    "chorus": false,
+    "e01": 0.653
+   },
+   {
+    "s": 61.2,
+    "e": 81.6,
+    "chorus": false,
+    "e01": 0.664
+   },
+   {
+    "s": 81.6,
+    "e": 102,
+    "chorus": false,
+    "e01": 0.643
+   },
+   {
+    "s": 102,
+    "e": 122.4,
+    "chorus": false,
+    "e01": 0.511
+   }
+  ]
+ },
+ {
+  "id": 573615289,
+  "name": "花.间.酒",
+  "artist": "澄海伯伯/超级橘子Orange/River",
+  "styles": [
+   "国风-国风嘻哈",
+   "嘻哈说唱-中文说唱"
+  ],
+  "moods": [
+   "浪漫",
+   "放松"
+  ],
+  "bpm": 130,
+  "bpmWiki": 130,
+  "energy": 0.6,
+  "cover": {
+   "L": 0.359,
+   "S": 0.796,
+   "warm": 1,
+   "photo": 0.439
+  },
+  "lang": "zh",
+  "density": 0.703,
+  "group": 1,
+  "expect": 1,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 19.1,
+    "chorus": true,
+    "e01": 0.082
+   },
+   {
+    "s": 19.1,
+    "e": 37.8,
+    "chorus": true,
+    "e01": 0.859
+   },
+   {
+    "s": 37.8,
+    "e": 56.3,
+    "chorus": false,
+    "e01": 0.831
+   },
+   {
+    "s": 56.3,
+    "e": 74.4,
+    "chorus": false,
+    "e01": 0.839
+   },
+   {
+    "s": 74.4,
+    "e": 92.7,
+    "chorus": true,
+    "e01": 0.89
+   },
+   {
+    "s": 92.7,
+    "e": 109.8,
+    "chorus": false,
+    "e01": 0.899
+   },
+   {
+    "s": 109.8,
+    "e": 126.1,
+    "chorus": false,
+    "e01": 0.927
+   },
+   {
+    "s": 126.1,
+    "e": 144.5,
+    "chorus": true,
+    "e01": 0.895
+   },
+   {
+    "s": 144.5,
+    "e": 160.6,
+    "chorus": false,
+    "e01": 0.883
+   },
+   {
+    "s": 160.6,
+    "e": 177.3,
+    "chorus": false,
+    "e01": 0.814
+   },
+   {
+    "s": 177.3,
+    "e": 190,
+    "chorus": false,
+    "e01": 0.7
+   }
+  ]
+ },
+ {
+  "id": 34228719,
+  "name": "What Do You Mean?",
+  "artist": "Justin Bieber",
+  "styles": [
+   "流行-欧美流行"
+  ],
+  "moods": [
+   "活力",
+   "KTV",
+   "平静",
+   "放松"
+  ],
+  "bpm": 125,
+  "bpmWiki": 125,
+  "energy": 0.612,
+  "cover": {
+   "L": 0.901,
+   "S": 0,
+   "warm": 0,
+   "photo": 0.298
+  },
+  "lang": "en",
+  "density": 0.632,
+  "group": 3,
+  "expect": 3,
+  "batch": 2,
+  "sections": [
+   {
+    "s": 0,
+    "e": 18.7,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 18.7,
+    "e": 36.2,
+    "chorus": true,
+    "e01": 0.906
+   },
+   {
+    "s": 36.2,
+    "e": 55.5,
+    "chorus": true,
+    "e01": 0.79
+   },
+   {
+    "s": 55.5,
+    "e": 74.3,
+    "chorus": true,
+    "e01": 0.787
+   },
+   {
+    "s": 74.3,
+    "e": 91.5,
+    "chorus": true,
+    "e01": 0.903
+   },
+   {
+    "s": 91.5,
+    "e": 109.4,
+    "chorus": true,
+    "e01": 0.648
+   },
+   {
+    "s": 109.4,
+    "e": 127.9,
+    "chorus": false,
+    "e01": 0.643
+   },
+   {
+    "s": 127.9,
+    "e": 145,
+    "chorus": true,
+    "e01": 0.905
+   },
+   {
+    "s": 145,
+    "e": 164.1,
+    "chorus": true,
+    "e01": 0.8
+   },
+   {
+    "s": 164.1,
+    "e": 181.7,
+    "chorus": true,
+    "e01": 0.83
+   },
+   {
+    "s": 181.7,
+    "e": 207.5,
+    "chorus": true,
+    "e01": 0.506
+   }
+  ]
+ },
+ {
+  "id": 722935,
+  "name": "Departures 〜あなたにおくるアイの歌〜 (TV Edit)",
+  "artist": "EGOIST",
+  "styles": [
+   "二次元-动漫原声",
+   "流行-日本流行"
+  ],
+  "moods": [
+   "治愈",
+   "平静"
+  ],
+  "bpm": 72,
+  "bpmWiki": 72,
+  "energy": 0.529,
+  "cover": {
+   "L": 0.276,
+   "S": 0.492,
+   "warm": -0.042,
+   "photo": 0.747
+  },
+  "lang": "ja",
+  "density": 0.379,
+  "group": 0,
+  "expect": 0,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 24.6,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 24.6,
+    "e": 44.3,
+    "chorus": false,
+    "e01": 0.544
+   },
+   {
+    "s": 44.3,
+    "e": 60.9,
+    "chorus": false,
+    "e01": 0.612
+   },
+   {
+    "s": 60.9,
+    "e": 79.1,
+    "chorus": false,
+    "e01": 0.893
+   },
+   {
+    "s": 79.1,
+    "e": 95.4,
+    "chorus": false,
+    "e01": 0
+   }
+  ]
+ },
+ {
+  "id": 22706994,
+  "name": "馬鹿ふたり",
+  "artist": "折戸伸治",
+  "styles": [
+   "原声带",
+   "二次元-二次元游戏原声带"
+  ],
+  "moods": [
+   "甜蜜"
+  ],
+  "bpm": 122,
+  "bpmWiki": 122,
+  "energy": 0.071,
+  "cover": {
+   "L": 0.856,
+   "S": 0.132,
+   "warm": 0.277,
+   "photo": 0.441
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 0,
+  "expect": 0,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 21.1,
+    "chorus": false,
+    "e01": 0.098
+   },
+   {
+    "s": 21.1,
+    "e": 42.3,
+    "chorus": false,
+    "e01": 0.707
+   },
+   {
+    "s": 42.3,
+    "e": 63.4,
+    "chorus": false,
+    "e01": 0.711
+   },
+   {
+    "s": 63.4,
+    "e": 84.6,
+    "chorus": false,
+    "e01": 0.69
+   },
+   {
+    "s": 84.6,
+    "e": 105.7,
+    "chorus": false,
+    "e01": 0.706
+   },
+   {
+    "s": 105.7,
+    "e": 126.9,
+    "chorus": false,
+    "e01": 0.711
+   },
+   {
+    "s": 126.9,
+    "e": 148,
+    "chorus": false,
+    "e01": 0.397
+   }
+  ]
+ },
+ {
+  "id": 22797006,
+  "name": "Sunshine Girl ～English Ver.～",
+  "artist": "moumoon",
+  "styles": [
+   "流行"
+  ],
+  "moods": [
+   "欢快"
+  ],
+  "bpm": 103,
+  "bpmWiki": 103,
+  "energy": 0.694,
+  "cover": {
+   "L": 0.849,
+   "S": 0.094,
+   "warm": -0.05,
+   "photo": 0.292
+  },
+  "lang": "en",
+  "density": 0.644,
+  "group": 1,
+  "expect": 1,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 16.7,
+    "chorus": true,
+    "e01": 0
+   },
+   {
+    "s": 16.7,
+    "e": 34.5,
+    "chorus": true,
+    "e01": 0.907
+   },
+   {
+    "s": 34.5,
+    "e": 52.1,
+    "chorus": false,
+    "e01": 0.87
+   },
+   {
+    "s": 52.1,
+    "e": 68.4,
+    "chorus": false,
+    "e01": 0.903
+   },
+   {
+    "s": 68.4,
+    "e": 87.5,
+    "chorus": true,
+    "e01": 0.923
+   },
+   {
+    "s": 87.5,
+    "e": 105.9,
+    "chorus": false,
+    "e01": 0.899
+   },
+   {
+    "s": 105.9,
+    "e": 122.3,
+    "chorus": true,
+    "e01": 0.921
+   },
+   {
+    "s": 122.3,
+    "e": 139.7,
+    "chorus": true,
+    "e01": 0.923
+   },
+   {
+    "s": 139.7,
+    "e": 164.1,
+    "chorus": false,
+    "e01": 0.835
+   },
+   {
+    "s": 164.1,
+    "e": 180.8,
+    "chorus": false,
+    "e01": 0.9
+   },
+   {
+    "s": 180.8,
+    "e": 198.8,
+    "chorus": true,
+    "e01": 0.948
+   },
+   {
+    "s": 198.8,
+    "e": 215.2,
+    "chorus": true,
+    "e01": 0.947
+   },
+   {
+    "s": 215.2,
+    "e": 228.9,
+    "chorus": true,
+    "e01": 0.197
+   }
+  ]
+ },
+ {
+  "id": 29761140,
+  "name": "Got It",
+  "artist": "Marian Hill",
+  "styles": [
+   "R&B",
+   "流行-欧美流行"
+  ],
+  "moods": [
+   "活力",
+   "放松",
+   "欢快",
+   "舞蹈",
+   "极限运动"
+  ],
+  "bpm": 81,
+  "bpmWiki": 81,
+  "energy": 0.506,
+  "cover": {
+   "L": 0.276,
+   "S": 0.704,
+   "warm": 0.751,
+   "photo": 0.428
+  },
+  "lang": "en",
+  "density": 0.314,
+  "group": 1,
+  "expect": 2,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 16.9,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 16.9,
+    "e": 45.7,
+    "chorus": false,
+    "e01": 0.797
+   },
+   {
+    "s": 45.7,
+    "e": 63.7,
+    "chorus": false,
+    "e01": 0.815
+   },
+   {
+    "s": 63.7,
+    "e": 95.8,
+    "chorus": false,
+    "e01": 0.79
+   },
+   {
+    "s": 95.8,
+    "e": 115.9,
+    "chorus": true,
+    "e01": 0.676
+   },
+   {
+    "s": 115.9,
+    "e": 133.3,
+    "chorus": false,
+    "e01": 0.768
+   },
+   {
+    "s": 133.3,
+    "e": 166.1,
+    "chorus": false,
+    "e01": 0.822
+   },
+   {
+    "s": 166.1,
+    "e": 192.6,
+    "chorus": true,
+    "e01": 0.879
+   }
+  ]
+ },
+ {
+  "id": 31861269,
+  "name": "fish in the pool・花屋敷",
+  "artist": "ヘクとパスカル",
+  "styles": [
+   "流行"
+  ],
+  "moods": [
+   "治愈"
+  ],
+  "bpm": 72,
+  "bpmWiki": 72,
+  "energy": 0.094,
+  "cover": {
+   "L": 0.761,
+   "S": 0.267,
+   "warm": -0.7,
+   "photo": 0.195
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 0,
+  "expect": 1,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 19.7,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 19.7,
+    "e": 39.5,
+    "chorus": false,
+    "e01": 0.451
+   },
+   {
+    "s": 39.5,
+    "e": 59.2,
+    "chorus": false,
+    "e01": 0.534
+   },
+   {
+    "s": 59.2,
+    "e": 79,
+    "chorus": false,
+    "e01": 0.558
+   },
+   {
+    "s": 79,
+    "e": 98.7,
+    "chorus": false,
+    "e01": 0.445
+   },
+   {
+    "s": 98.7,
+    "e": 118.5,
+    "chorus": false,
+    "e01": 0.233
+   },
+   {
+    "s": 118.5,
+    "e": 138.2,
+    "chorus": false,
+    "e01": 0.314
+   },
+   {
+    "s": 138.2,
+    "e": 157.9,
+    "chorus": false,
+    "e01": 0.583
+   },
+   {
+    "s": 157.9,
+    "e": 177.7,
+    "chorus": false,
+    "e01": 0.728
+   },
+   {
+    "s": 177.7,
+    "e": 197.4,
+    "chorus": false,
+    "e01": 0.364
+   },
+   {
+    "s": 197.4,
+    "e": 217.2,
+    "chorus": false,
+    "e01": 0.493
+   },
+   {
+    "s": 217.2,
+    "e": 236.9,
+    "chorus": false,
+    "e01": 0.602
+   },
+   {
+    "s": 236.9,
+    "e": 256.6,
+    "chorus": false,
+    "e01": 0.758
+   },
+   {
+    "s": 256.6,
+    "e": 276.4,
+    "chorus": false,
+    "e01": 0
+   }
+  ]
+ },
+ {
+  "id": 464373274,
+  "name": "Everything Black",
+  "artist": "Unlike Pluto/Mike Taylor",
+  "styles": [
+   "R&B-当代R&B",
+   "电子"
+  ],
+  "moods": [
+   "活力"
+  ],
+  "bpm": 97,
+  "bpmWiki": 97,
+  "energy": 0.882,
+  "cover": {
+   "L": 0.784,
+   "S": 0.004,
+   "warm": 0.005,
+   "photo": 0.441
+  },
+  "lang": "en",
+  "density": 0.595,
+  "group": 3,
+  "expect": 2,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 17.6,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 17.6,
+    "e": 35.3,
+    "chorus": false,
+    "e01": 0.816
+   },
+   {
+    "s": 35.3,
+    "e": 53,
+    "chorus": true,
+    "e01": 0.926
+   },
+   {
+    "s": 53,
+    "e": 88.7,
+    "chorus": true,
+    "e01": 0.971
+   },
+   {
+    "s": 88.7,
+    "e": 105.1,
+    "chorus": false,
+    "e01": 0.845
+   },
+   {
+    "s": 105.1,
+    "e": 121.5,
+    "chorus": true,
+    "e01": 0.944
+   },
+   {
+    "s": 121.5,
+    "e": 137.8,
+    "chorus": true,
+    "e01": 0.939
+   },
+   {
+    "s": 137.8,
+    "e": 167.2,
+    "chorus": true,
+    "e01": 1
+   },
+   {
+    "s": 167.2,
+    "e": 186.7,
+    "chorus": true,
+    "e01": 0.69
+   },
+   {
+    "s": 186.7,
+    "e": 203.3,
+    "chorus": true,
+    "e01": 0.968
+   },
+   {
+    "s": 203.3,
+    "e": 229,
+    "chorus": false,
+    "e01": 0.995
+   }
+  ]
+ },
+ {
+  "id": 482246882,
+  "name": "Hey Mamma (Radio Edit)",
+  "artist": "Sunstroke Project",
+  "styles": [
+   "电子"
+  ],
+  "moods": [
+   "活力",
+   "夜店",
+   "酒吧",
+   "欢快"
+  ],
+  "bpm": 112,
+  "bpmWiki": 112,
+  "energy": 0.553,
+  "cover": {
+   "L": 0.04,
+   "S": 0.035,
+   "warm": -0.003,
+   "photo": 0.291
+  },
+  "lang": "en",
+  "density": 0.675,
+  "group": 2,
+  "expect": 3,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 17.3,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 17.3,
+    "e": 34.5,
+    "chorus": true,
+    "e01": 0.839
+   },
+   {
+    "s": 34.5,
+    "e": 57.5,
+    "chorus": true,
+    "e01": 0.849
+   },
+   {
+    "s": 57.5,
+    "e": 74.2,
+    "chorus": false,
+    "e01": 0.848
+   },
+   {
+    "s": 74.2,
+    "e": 109.5,
+    "chorus": true,
+    "e01": 0.855
+   },
+   {
+    "s": 109.5,
+    "e": 126.1,
+    "chorus": false,
+    "e01": 0.775
+   },
+   {
+    "s": 126.1,
+    "e": 143.7,
+    "chorus": true,
+    "e01": 0.825
+   },
+   {
+    "s": 143.7,
+    "e": 161.1,
+    "chorus": true,
+    "e01": 0.879
+   },
+   {
+    "s": 161.1,
+    "e": 179.6,
+    "chorus": false,
+    "e01": 0.901
+   }
+  ]
+ },
+ {
+  "id": 487527981,
+  "name": "あの夏に咲け",
+  "artist": "ヨルシカ",
+  "styles": [
+   "摇滚-日系摇滚"
+  ],
+  "moods": [
+   "活力",
+   "治愈",
+   "狂欢",
+   "放松",
+   "欢快"
+  ],
+  "bpm": 160,
+  "bpmWiki": 160,
+  "energy": 0.906,
+  "cover": {
+   "L": 0.863,
+   "S": 0.072,
+   "warm": 0.067,
+   "photo": 0.315
+  },
+  "lang": "ja",
+  "density": 0.657,
+  "group": 3,
+  "expect": 1,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 16,
+    "chorus": false,
+    "e01": 0.091
+   },
+   {
+    "s": 16,
+    "e": 36,
+    "chorus": false,
+    "e01": 0.955
+   },
+   {
+    "s": 36,
+    "e": 53.9,
+    "chorus": false,
+    "e01": 0.893
+   },
+   {
+    "s": 53.9,
+    "e": 71.8,
+    "chorus": false,
+    "e01": 0.988
+   },
+   {
+    "s": 71.8,
+    "e": 88.4,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 88.4,
+    "e": 110,
+    "chorus": false,
+    "e01": 0.952
+   },
+   {
+    "s": 110,
+    "e": 126.1,
+    "chorus": false,
+    "e01": 0.929
+   },
+   {
+    "s": 126.1,
+    "e": 146.8,
+    "chorus": false,
+    "e01": 0.981
+   },
+   {
+    "s": 146.8,
+    "e": 163.4,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 163.4,
+    "e": 189.1,
+    "chorus": false,
+    "e01": 0.967
+   },
+   {
+    "s": 189.1,
+    "e": 206.8,
+    "chorus": false,
+    "e01": 0.993
+   },
+   {
+    "s": 206.8,
+    "e": 224.4,
+    "chorus": false,
+    "e01": 0.979
+   },
+   {
+    "s": 224.4,
+    "e": 258.9,
+    "chorus": false,
+    "e01": 0.83
+   }
+  ]
+ },
+ {
+  "id": 501133798,
+  "name": "Jocelyn Flores",
+  "artist": "XXXTENTACION",
+  "styles": [
+   "嘻哈说唱-情绪说唱"
+  ],
+  "moods": [
+   "KTV",
+   "酒吧",
+   "悲伤",
+   "极限运动",
+   "家务",
+   "通勤"
+  ],
+  "bpm": 66,
+  "bpmWiki": 66,
+  "energy": 0.318,
+  "cover": {
+   "L": 0.666,
+   "S": 0.019,
+   "warm": 0.02,
+   "photo": 0.403
+  },
+  "lang": "en",
+  "density": 0.664,
+  "group": 0,
+  "expect": 0,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 20.8,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 20.8,
+    "e": 38.9,
+    "chorus": false,
+    "e01": 0.803
+   },
+   {
+    "s": 38.9,
+    "e": 56.3,
+    "chorus": false,
+    "e01": 0.756
+   },
+   {
+    "s": 56.3,
+    "e": 77.9,
+    "chorus": false,
+    "e01": 0.742
+   },
+   {
+    "s": 77.9,
+    "e": 100.2,
+    "chorus": true,
+    "e01": 0.74
+   },
+   {
+    "s": 100.2,
+    "e": 119.1,
+    "chorus": false,
+    "e01": 0
+   }
+  ]
+ },
+ {
+  "id": 565288152,
+  "name": "Howls Moving Castle - Merry-Go-Round of Life",
+  "artist": "Vitamin String Quartet/J. Hisaishi",
+  "styles": [
+   "古典-古典跨界"
+  ],
+  "moods": [
+   "思念",
+   "浪漫",
+   "治愈",
+   "舞会",
+   "放松",
+   "舞蹈"
+  ],
+  "bpm": 79,
+  "bpmWiki": 79,
+  "energy": 0,
+  "cover": {
+   "L": 0.662,
+   "S": 0.041,
+   "warm": -0.022,
+   "photo": 0.558
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 0,
+  "expect": 0,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 20.5,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 20.5,
+    "e": 41.1,
+    "chorus": false,
+    "e01": 0.405
+   },
+   {
+    "s": 41.1,
+    "e": 61.6,
+    "chorus": false,
+    "e01": 0.459
+   },
+   {
+    "s": 61.6,
+    "e": 82.2,
+    "chorus": false,
+    "e01": 0.59
+   },
+   {
+    "s": 82.2,
+    "e": 102.7,
+    "chorus": false,
+    "e01": 0.609
+   },
+   {
+    "s": 102.7,
+    "e": 123.3,
+    "chorus": false,
+    "e01": 0.381
+   },
+   {
+    "s": 123.3,
+    "e": 143.8,
+    "chorus": false,
+    "e01": 0.448
+   },
+   {
+    "s": 143.8,
+    "e": 164.3,
+    "chorus": false,
+    "e01": 0.583
+   },
+   {
+    "s": 164.3,
+    "e": 184.9,
+    "chorus": false,
+    "e01": 0.582
+   }
+  ]
+ },
+ {
+  "id": 1348917629,
+  "name": "Savage (Nightcore Remix)",
+  "artist": "Bahari",
+  "styles": [
+   "流行-欧美流行"
+  ],
+  "moods": [
+   "甜蜜",
+   "KTV",
+   "夜店",
+   "放松",
+   "欢快"
+  ],
+  "bpm": 105,
+  "bpmWiki": 105,
+  "energy": 0.776,
+  "cover": {
+   "L": 0.019,
+   "S": 0.135,
+   "warm": 0.157,
+   "photo": 0.119
+  },
+  "lang": "en",
+  "density": 0.519,
+  "group": 3,
+  "expect": 3,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 18.7,
+    "chorus": false,
+    "e01": 0.098
+   },
+   {
+    "s": 18.7,
+    "e": 37.3,
+    "chorus": false,
+    "e01": 0.897
+   },
+   {
+    "s": 37.3,
+    "e": 54.2,
+    "chorus": true,
+    "e01": 0.9
+   },
+   {
+    "s": 54.2,
+    "e": 77.7,
+    "chorus": true,
+    "e01": 0.871
+   },
+   {
+    "s": 77.7,
+    "e": 96.6,
+    "chorus": false,
+    "e01": 0.832
+   },
+   {
+    "s": 96.6,
+    "e": 113.6,
+    "chorus": true,
+    "e01": 0.965
+   },
+   {
+    "s": 113.6,
+    "e": 131.7,
+    "chorus": true,
+    "e01": 0.859
+   },
+   {
+    "s": 131.7,
+    "e": 153.2,
+    "chorus": true,
+    "e01": 0.82
+   }
+  ]
+ },
+ {
+  "id": 1460572578,
+  "name": "HACK",
+  "artist": "末吉秀太",
+  "styles": [
+   "流行-日本流行"
+  ],
+  "moods": [
+   "活力",
+   "治愈",
+   "放松",
+   "散步",
+   "有氧"
+  ],
+  "bpm": 154,
+  "bpmWiki": 154,
+  "energy": 0.282,
+  "cover": {
+   "L": 0.625,
+   "S": 0.271,
+   "warm": 0.067,
+   "photo": 0.585
+  },
+  "lang": "ja",
+  "density": 0.867,
+  "group": 3,
+  "expect": 3,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 18,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 18,
+    "e": 34.9,
+    "chorus": true,
+    "e01": 0.76
+   },
+   {
+    "s": 34.9,
+    "e": 53.6,
+    "chorus": true,
+    "e01": 0.713
+   },
+   {
+    "s": 53.6,
+    "e": 70.4,
+    "chorus": true,
+    "e01": 0.743
+   },
+   {
+    "s": 70.4,
+    "e": 93.9,
+    "chorus": true,
+    "e01": 0.614
+   },
+   {
+    "s": 93.9,
+    "e": 110.8,
+    "chorus": true,
+    "e01": 0.747
+   },
+   {
+    "s": 110.8,
+    "e": 134.3,
+    "chorus": true,
+    "e01": 0.767
+   },
+   {
+    "s": 134.3,
+    "e": 151.1,
+    "chorus": true,
+    "e01": 0.738
+   },
+   {
+    "s": 151.1,
+    "e": 168,
+    "chorus": true,
+    "e01": 0.796
+   },
+   {
+    "s": 168,
+    "e": 192,
+    "chorus": true,
+    "e01": 0.747
+   }
+  ]
+ },
+ {
+  "id": 1824713569,
+  "name": "4:55",
+  "artist": "CREAM",
+  "styles": [
+   "R&B-当代R&B"
+  ],
+  "moods": [
+   "活力",
+   "放松"
+  ],
+  "bpm": 80,
+  "bpmWiki": 80,
+  "energy": 0.529,
+  "cover": {
+   "L": 0.338,
+   "S": 0.954,
+   "warm": -1,
+   "photo": 0.167
+  },
+  "lang": "zh",
+  "density": 0,
+  "group": 0,
+  "expect": 1,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 20.2,
+    "chorus": false,
+    "e01": 0.107
+   },
+   {
+    "s": 20.2,
+    "e": 40.5,
+    "chorus": false,
+    "e01": 0.844
+   },
+   {
+    "s": 40.5,
+    "e": 60.7,
+    "chorus": false,
+    "e01": 0.853
+   },
+   {
+    "s": 60.7,
+    "e": 81,
+    "chorus": false,
+    "e01": 0.876
+   },
+   {
+    "s": 81,
+    "e": 101.2,
+    "chorus": false,
+    "e01": 0.885
+   },
+   {
+    "s": 101.2,
+    "e": 121.5,
+    "chorus": false,
+    "e01": 0.836
+   },
+   {
+    "s": 121.5,
+    "e": 141.7,
+    "chorus": false,
+    "e01": 0.863
+   },
+   {
+    "s": 141.7,
+    "e": 162,
+    "chorus": false,
+    "e01": 0.87
+   },
+   {
+    "s": 162,
+    "e": 182.2,
+    "chorus": false,
+    "e01": 0.89
+   },
+   {
+    "s": 182.2,
+    "e": 202.5,
+    "chorus": false,
+    "e01": 0.41
+   }
+  ]
+ },
+ {
+  "id": 1940074698,
+  "name": "I Wish My Mind Would Shut Up",
+  "artist": "Ivoris",
+  "styles": [
+   "R&B",
+   "流行-欧美流行"
+  ],
+  "moods": [
+   "浪漫",
+   "活力",
+   "治愈",
+   "孤独",
+   "酒吧",
+   "旅游",
+   "放松",
+   "家务",
+   "通勤"
+  ],
+  "bpm": 54,
+  "bpmWiki": 54,
+  "energy": 0.647,
+  "cover": {
+   "L": 0.373,
+   "S": 0.193,
+   "warm": 0.247,
+   "photo": 0.568
+  },
+  "lang": "en",
+  "density": 0.702,
+  "group": 0,
+  "expect": 0,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 17.3,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 17.3,
+    "e": 33.4,
+    "chorus": false,
+    "e01": 0.817
+   },
+   {
+    "s": 33.4,
+    "e": 51.9,
+    "chorus": false,
+    "e01": 0.869
+   },
+   {
+    "s": 51.9,
+    "e": 71.7,
+    "chorus": true,
+    "e01": 0.828
+   },
+   {
+    "s": 71.7,
+    "e": 89.5,
+    "chorus": true,
+    "e01": 0.925
+   },
+   {
+    "s": 89.5,
+    "e": 107.1,
+    "chorus": true,
+    "e01": 0.924
+   },
+   {
+    "s": 107.1,
+    "e": 124.5,
+    "chorus": true,
+    "e01": 0.634
+   }
+  ]
+ },
+ {
+  "id": 1954349372,
+  "name": "Are You Lost",
+  "artist": "Strictlyviolin荀博/马克",
+  "styles": [
+   "流行"
+  ],
+  "moods": [
+   "学习",
+   "平静",
+   "放松"
+  ],
+  "bpm": 95,
+  "bpmWiki": 95,
+  "energy": 0,
+  "cover": {
+   "L": 0.532,
+   "S": 0.323,
+   "warm": 0.08,
+   "photo": 0.634
+  },
+  "lang": "inst",
+  "density": 0,
+  "group": 0,
+  "expect": 0,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 18.9,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 18.9,
+    "e": 37.8,
+    "chorus": false,
+    "e01": 0.182
+   },
+   {
+    "s": 37.8,
+    "e": 56.7,
+    "chorus": false,
+    "e01": 0.472
+   },
+   {
+    "s": 56.7,
+    "e": 75.6,
+    "chorus": false,
+    "e01": 0.611
+   },
+   {
+    "s": 75.6,
+    "e": 94.5,
+    "chorus": false,
+    "e01": 0.648
+   },
+   {
+    "s": 94.5,
+    "e": 113.4,
+    "chorus": false,
+    "e01": 0.528
+   },
+   {
+    "s": 113.4,
+    "e": 132.3,
+    "chorus": false,
+    "e01": 0.195
+   }
+  ]
+ },
+ {
+  "id": 1966754875,
+  "name": "Levitating（星尘Infinity）",
+  "artist": "旅行の蜗牛/星尘",
+  "styles": [
+   "二次元-VOCALOID"
+  ],
+  "moods": [
+   "活力"
+  ],
+  "bpm": 103,
+  "bpmWiki": 103,
+  "energy": 0.776,
+  "cover": {
+   "L": 0.471,
+   "S": 0.261,
+   "warm": 0.261,
+   "photo": 0.75
+  },
+  "lang": "en",
+  "density": 0.795,
+  "group": 3,
+  "expect": 3,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 16.1,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 16.1,
+    "e": 33.3,
+    "chorus": false,
+    "e01": 0.91
+   },
+   {
+    "s": 33.3,
+    "e": 51.3,
+    "chorus": true,
+    "e01": 0.939
+   },
+   {
+    "s": 51.3,
+    "e": 67.3,
+    "chorus": false,
+    "e01": 0.846
+   },
+   {
+    "s": 67.3,
+    "e": 84.5,
+    "chorus": false,
+    "e01": 0.913
+   },
+   {
+    "s": 84.5,
+    "e": 102.3,
+    "chorus": true,
+    "e01": 0.935
+   },
+   {
+    "s": 102.3,
+    "e": 119.7,
+    "chorus": true,
+    "e01": 0.964
+   },
+   {
+    "s": 119.7,
+    "e": 137.6,
+    "chorus": true,
+    "e01": 0.941
+   },
+   {
+    "s": 137.6,
+    "e": 156.2,
+    "chorus": true,
+    "e01": 0.904
+   },
+   {
+    "s": 156.2,
+    "e": 173.3,
+    "chorus": true,
+    "e01": 0.892
+   },
+   {
+    "s": 173.3,
+    "e": 190.5,
+    "chorus": true,
+    "e01": 0.977
+   },
+   {
+    "s": 190.5,
+    "e": 204.7,
+    "chorus": true,
+    "e01": 0.821
+   }
+  ]
+ },
+ {
+  "id": 1968735526,
+  "name": "No title - Seaside Remix",
+  "artist": "Reol/ぬゆり",
+  "styles": [
+   "流行-日本流行"
+  ],
+  "moods": [
+   "活力",
+   "狂欢",
+   "欢快"
+  ],
+  "bpm": 100,
+  "bpmWiki": 100,
+  "energy": 0.788,
+  "cover": {
+   "L": 0.473,
+   "S": 0.798,
+   "warm": -1,
+   "photo": 0.5
+  },
+  "lang": "ja",
+  "density": 0.888,
+  "group": 3,
+  "expect": 2,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 19.1,
+    "chorus": false,
+    "e01": 0.024
+   },
+   {
+    "s": 19.1,
+    "e": 36.3,
+    "chorus": false,
+    "e01": 0.862
+   },
+   {
+    "s": 36.3,
+    "e": 52.7,
+    "chorus": false,
+    "e01": 0.89
+   },
+   {
+    "s": 52.7,
+    "e": 71.7,
+    "chorus": true,
+    "e01": 0.948
+   },
+   {
+    "s": 71.7,
+    "e": 88.9,
+    "chorus": true,
+    "e01": 0.926
+   },
+   {
+    "s": 88.9,
+    "e": 105.7,
+    "chorus": false,
+    "e01": 0.886
+   },
+   {
+    "s": 105.7,
+    "e": 122,
+    "chorus": false,
+    "e01": 0.902
+   },
+   {
+    "s": 122,
+    "e": 139,
+    "chorus": true,
+    "e01": 0.966
+   },
+   {
+    "s": 139,
+    "e": 158.1,
+    "chorus": true,
+    "e01": 0.975
+   },
+   {
+    "s": 158.1,
+    "e": 177.4,
+    "chorus": false,
+    "e01": 0.926
+   },
+   {
+    "s": 177.4,
+    "e": 197.8,
+    "chorus": true,
+    "e01": 0.97
+   },
+   {
+    "s": 197.8,
+    "e": 216.9,
+    "chorus": true,
+    "e01": 0.988
+   },
+   {
+    "s": 216.9,
+    "e": 252.3,
+    "chorus": true,
+    "e01": 0.609
+   }
+  ]
+ },
+ {
+  "id": 2000993445,
+  "name": "MONEY ON THE DASH",
+  "artist": "Elley Duhé/Whethan",
+  "styles": [
+   "电子"
+  ],
+  "moods": [
+   "活力",
+   "KTV",
+   "旅游",
+   "放松"
+  ],
+  "bpm": 120,
+  "bpmWiki": 120,
+  "energy": 0.682,
+  "cover": {
+   "L": 0.367,
+   "S": 0.401,
+   "warm": 0.81,
+   "photo": 0.45
+  },
+  "lang": "en",
+  "density": 0.721,
+  "group": 2,
+  "expect": 3,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 19.6,
+    "chorus": true,
+    "e01": 0.1
+   },
+   {
+    "s": 19.6,
+    "e": 36.2,
+    "chorus": true,
+    "e01": 0.818
+   },
+   {
+    "s": 36.2,
+    "e": 55.5,
+    "chorus": true,
+    "e01": 0.944
+   },
+   {
+    "s": 55.5,
+    "e": 72.1,
+    "chorus": true,
+    "e01": 0.857
+   },
+   {
+    "s": 72.1,
+    "e": 89.5,
+    "chorus": true,
+    "e01": 0.78
+   },
+   {
+    "s": 89.5,
+    "e": 108.1,
+    "chorus": true,
+    "e01": 0.889
+   },
+   {
+    "s": 108.1,
+    "e": 125.5,
+    "chorus": true,
+    "e01": 0.951
+   },
+   {
+    "s": 125.5,
+    "e": 145.7,
+    "chorus": false,
+    "e01": 0.923
+   }
+  ]
+ },
+ {
+  "id": 2089954749,
+  "name": "Discord-disco",
+  "artist": "十明",
+  "styles": [
+   "流行-日本流行"
+  ],
+  "moods": [
+   "活力"
+  ],
+  "bpm": 100,
+  "bpmWiki": 100,
+  "energy": 0.918,
+  "cover": {
+   "L": 0.643,
+   "S": 0.173,
+   "warm": 0.172,
+   "photo": 0.92
+  },
+  "lang": "ja",
+  "density": 0.75,
+  "group": 3,
+  "expect": 1,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 16.9,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 16.9,
+    "e": 34,
+    "chorus": false,
+    "e01": 0.96
+   },
+   {
+    "s": 34,
+    "e": 52.8,
+    "chorus": false,
+    "e01": 0.898
+   },
+   {
+    "s": 52.8,
+    "e": 69.6,
+    "chorus": false,
+    "e01": 0.946
+   },
+   {
+    "s": 69.6,
+    "e": 86.8,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 86.8,
+    "e": 103.3,
+    "chorus": false,
+    "e01": 0.821
+   },
+   {
+    "s": 103.3,
+    "e": 120.1,
+    "chorus": false,
+    "e01": 0.897
+   },
+   {
+    "s": 120.1,
+    "e": 136.8,
+    "chorus": false,
+    "e01": 0.909
+   },
+   {
+    "s": 136.8,
+    "e": 153,
+    "chorus": false,
+    "e01": 0.997
+   },
+   {
+    "s": 153,
+    "e": 174.9,
+    "chorus": false,
+    "e01": 0.959
+   },
+   {
+    "s": 174.9,
+    "e": 199.8,
+    "chorus": false,
+    "e01": 0.87
+   }
+  ]
+ },
+ {
+  "id": 2621127331,
+  "name": "Ticking Away",
+  "artist": "VALORANT/Grabbitz/bbno$",
+  "styles": [
+   "原声带-游戏原声",
+   "流行"
+  ],
+  "moods": [
+   "活力",
+   "放松"
+  ],
+  "bpm": 95,
+  "bpmWiki": 95,
+  "energy": 0.918,
+  "cover": {
+   "L": 0.243,
+   "S": 0.375,
+   "warm": 0.39,
+   "photo": 0.307
+  },
+  "lang": "en",
+  "density": 0.525,
+  "group": 1,
+  "expect": 2,
+  "batch": 3,
+  "sections": [
+   {
+    "s": 0,
+    "e": 16.9,
+    "chorus": false,
+    "e01": 0
+   },
+   {
+    "s": 16.9,
+    "e": 33.2,
+    "chorus": false,
+    "e01": 0.967
+   },
+   {
+    "s": 33.2,
+    "e": 52.9,
+    "chorus": false,
+    "e01": 0.96
+   },
+   {
+    "s": 52.9,
+    "e": 69.7,
+    "chorus": true,
+    "e01": 1
+   },
+   {
+    "s": 69.7,
+    "e": 87.2,
+    "chorus": false,
+    "e01": 0.969
+   },
+   {
+    "s": 87.2,
+    "e": 105.9,
+    "chorus": true,
+    "e01": 0.954
+   },
+   {
+    "s": 105.9,
+    "e": 126.2,
+    "chorus": false,
+    "e01": 1
+   },
+   {
+    "s": 126.2,
+    "e": 145.7,
+    "chorus": false,
+    "e01": 0.857
+   },
+   {
+    "s": 145.7,
+    "e": 164.1,
+    "chorus": false,
+    "e01": 0.98
+   },
+   {
+    "s": 164.1,
+    "e": 184.1,
+    "chorus": true,
+    "e01": 1
+   },
+   {
+    "s": 184.1,
+    "e": 205.3,
+    "chorus": false,
+    "e01": 0.685
+   }
+  ]
+ }
+]

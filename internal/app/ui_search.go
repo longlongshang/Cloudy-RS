@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -35,6 +36,13 @@ var searchKinds = []struct {
 type searchData struct {
 	res  netease.SearchResult
 	page paged
+	// extra is how many more results res holds than the search's pages
+	// brought, which the next page starts after: the original, added,
+	// is one more, and left out of a later page as already shown, one fewer.
+	extra int
+	// original is the song most of a song search's covers are of, put
+	// first and marked 原唱.
+	original int64
 }
 
 // search searches for q, of the kind last searched for.
@@ -80,20 +88,72 @@ func (a *app) moreResults(r route, d *searchData) {
 		return
 	}
 	d.page.loading, d.page.err = true, ""
-	offset := d.res.Len()
+	offset := d.res.Len() - d.extra
 	go func() {
 		res, err := searchResults(r.query, r.kind, searchLimit, offset)
+		n := res.Len()
+		var original int64
+		if err == nil && offset == 0 && r.kind == netease.SearchSongs {
+			res.Songs, original = originalFirst(res.Songs)
+		}
 		a.post(func() {
 			d.page.loading = false
 			if err != nil {
 				d.page.err = "搜索失败，请稍后再试"
 				return
 			}
+			if offset == 0 {
+				d.original = original
+			} else if d.original != 0 {
+				res.Songs = slices.DeleteFunc(res.Songs, func(t netease.Track) bool { return t.ID == d.original })
+			}
+			d.extra += res.Len() - n
 			d.res.Append(res)
 			// A server can claim more while sending none.
-			d.page.loaded, d.page.more = true, res.Len() > 0 && d.res.Len() < d.res.Total
+			d.page.loaded, d.page.more = true, n > 0 && d.res.Len()-d.extra < d.res.Total
 		})
 	}()
+}
+
+// originalFirst puts first among a search's songs the one most of the
+// covers found are of, as NetEase says each is, the first named where
+// as many are of two (#484): Jay Chou's 「晴天」 rather than the covers
+// that fill the search. Not among those found, as his isn't to the signed
+// out, it is added, unless it can't be had. It says which song it put
+// first, if any.
+func originalFirst(songs []netease.Track) (_ []netease.Track, original int64) {
+	covers := map[int64]int{}
+	for _, tr := range songs {
+		if tr.Origin == nil || tr.Origin.ID == 0 {
+			continue
+		}
+		id := tr.Origin.ID
+		covers[id]++
+		if covers[id] > covers[original] {
+			original = id
+		}
+	}
+	if original == 0 {
+		return songs, 0
+	}
+	if i := slices.IndexFunc(songs, func(t netease.Track) bool { return t.ID == original }); i >= 0 {
+		tr := songs[i]
+		copy(songs[1:i+1], songs[:i])
+		songs[0] = tr
+		return songs, original
+	}
+	found, err := trackDetails([]int64{original})
+	if err != nil || len(found) == 0 {
+		return songs, 0
+	}
+	return append(found[:1], songs...), original
+}
+
+// isSearchOriginal reports whether tr is the original a song search put
+// first.
+func (a *app) isSearchOriginal(tr *netease.Track) bool {
+	d := a.searches[a.route]
+	return d != nil && d.original != 0 && tr.ID == d.original
 }
 
 // searchHistoryLimit is how many searches the history keeps.

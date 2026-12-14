@@ -333,7 +333,7 @@ func (a *app) miniCover(c *ui.Context, tr *netease.Track, size float32, square b
 	box.Children(func() {
 		switch {
 		case tr == nil:
-			ui.Box(c).Size(size, size).Radius(999).Center().Background(white.Alpha(0.08)).Children(func() { mascotView(c, size*0.72) })
+			ui.Box(c).Size(size, size).Radius(999).Center().Background(white.Alpha(0.08)).Children(func() { markView(c, size*0.72, white.Alpha(.4)) })
 		case square:
 			ui.Box(c).Size(size, size).Radius(14).Shadow(0, 8, 24, -6, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
 				a.coverFill(c, tr.Album.PicURL, miniArtPx(size, size), 14)

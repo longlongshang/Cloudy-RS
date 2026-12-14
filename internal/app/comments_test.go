@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -184,5 +185,51 @@ func TestCommentsBestOrLatest(t *testing.T) {
 	none := commentState{loaded: true, latest: []netease.Comment{late}}
 	if !none.showsNewest() || none.choosable() {
 		t.Error("a thread without best comments offers a choice")
+	}
+}
+
+// A comment's words select by dragging (#488); a right click on them opens
+// the menu that copies what is selected, or the whole comment.
+func TestCommentSelectCopy(t *testing.T) {
+	var copied string
+	old := copyText
+	copyText = func(s string) error { copied = s; return nil }
+	defer func() { copyText = old }()
+	a, tt, _ := coverApp(t)
+	cm := netease.Comment{ID: 9, Content: "这首歌陪我走过了整个夏天", LikedCount: 41}
+	cm.User.Nickname = "听歌的人"
+	a.comments = commentState{track: 2, thread: "R_SO_4_2", loaded: true, total: 1, hot: []netease.Comment{cm}, latest: []netease.Comment{cm}}
+	a.npComments = true
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	r, ok := tt.Find(cm.Content)
+	if !ok {
+		t.Fatal("no comment")
+	}
+	y := r.Y + r.H/2
+	tt.Press(r.X+2, y)
+	for i := 1; i <= 6; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Move(r.X+2+(r.W*0.4)*float32(i)/6, y)
+	}
+	tt.Release(r.X+2+r.W*0.4, y)
+	tt.Frame()
+	tt.RightClickAt(r.X+r.W*0.2, y)
+	tt.Frame()
+	items := strings.Join(tt.Menu(), " ")
+	if !strings.Contains(items, "复制评论") {
+		t.Fatalf("the menu on the words: %q", items)
+	}
+	if err := tt.ChooseMenuItem("复制评论"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if copied != cm.Content {
+		t.Fatalf("copied %q", copied)
+	}
+	// The selection is still the words dragged over, not the row's.
+	if a.comments.hot[0].Liked {
+		t.Fatal("dragging over the words liked the comment")
 	}
 }

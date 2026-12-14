@@ -3,7 +3,6 @@ package player
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"math"
 	"os"
@@ -157,15 +156,19 @@ func (l *Loudness) save() {
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(l.path), 0o755); err != nil {
+	writeLoudnessFile(l.path, b)
+}
+
+func writeLoudnessFile(path string, b []byte) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
-	tmp := l.path + ".part"
+	tmp := path + ".part"
 	if os.WriteFile(tmp, b, 0o600) != nil {
 		os.Remove(tmp)
 		return
 	}
-	if os.Rename(tmp, l.path) != nil {
+	if os.Rename(tmp, path) != nil {
 		os.Remove(tmp)
 	}
 }
@@ -194,12 +197,18 @@ func loudKey(t netease.Track, path string) string {
 // is work, and the one playing is the one that matters.
 var measuring = make(chan struct{}, 1)
 
-// measure decodes s to its end and returns its loudness.
-func measure(ctx context.Context, s audio.Decoder) (loudness, error) {
+type loudMeasurement struct {
+	loud      loudness
+	loudKnown bool
+	curve     []float32
+}
+
+// measure decodes s to its end and returns its integrated and short-term loudness.
+func measure(ctx context.Context, s audio.Decoder) (loudMeasurement, error) {
 	select {
 	case measuring <- struct{}{}:
 	case <-ctx.Done():
-		return loudness{}, ctx.Err()
+		return loudMeasurement{}, ctx.Err()
 	}
 	defer func() { <-measuring }()
 	m := newLoudMeter(s.SampleRate(), s.Channels())
@@ -207,7 +216,7 @@ func measure(ctx context.Context, s audio.Decoder) (loudness, error) {
 	for n := 0; ; n++ {
 		if n%16 == 0 {
 			if err := ctx.Err(); err != nil {
-				return loudness{}, err
+				return loudMeasurement{}, err
 			}
 		}
 		k, err := s.Read(buf)
@@ -216,20 +225,19 @@ func measure(ctx context.Context, s audio.Decoder) (loudness, error) {
 			break
 		}
 		if err != nil {
-			return loudness{}, err
+			return loudMeasurement{}, err
 		}
 		if k == 0 {
-			return loudness{}, io.ErrNoProgress
+			return loudMeasurement{}, io.ErrNoProgress
 		}
 	}
 	lufs, ok := m.integrated()
-	if !ok {
-		return loudness{}, errSilent
-	}
-	return loudness{Gain: loudRef - lufs, Peak: m.peak}, nil
+	return loudMeasurement{
+		loud:      loudness{Gain: loudRef - lufs, Peak: m.peak},
+		loudKnown: ok,
+		curve:     m.shortTerm(),
+	}, nil
 }
-
-var errSilent = errors.New("player: nothing to measure")
 
 // loudMeter measures integrated loudness as ITU-R BS.1770-4 and EBU R128
 // define it: K-weighted, in blocks of 400 ms overlapping by 75 %, gated
@@ -240,7 +248,8 @@ type loudMeter struct {
 	// The two filters' coefficients: b0 b1 b2 a1 a2.
 	preB, rlbB [5]float64
 
-	step  int       // frames in 100 ms
+	rate  int
+	step  int       // frames in the current 100 ms step
 	n     int       // frames in the step under way
 	sum   float64   // its weighted squares, of all channels
 	steps []float64 // the mean square of each step done
@@ -248,7 +257,7 @@ type loudMeter struct {
 }
 
 func newLoudMeter(rate, channels int) *loudMeter {
-	m := &loudMeter{channels: channels, pre: make([][4]float64, channels), rlb: make([][4]float64, channels)}
+	m := &loudMeter{channels: channels, rate: rate, pre: make([][4]float64, channels), rlb: make([][4]float64, channels)}
 	m.step = max(1, rate/10)
 	fs := float64(rate)
 	// The high shelf that models the head, and the high pass of the RLB
@@ -291,11 +300,34 @@ func (m *loudMeter) feed(samples []float32) {
 		if m.n++; m.n == m.step {
 			m.steps = append(m.steps, m.sum/float64(m.step))
 			m.n, m.sum = 0, 0
+			// Keep whole seconds aligned even at rates like 11025 Hz.
+			n := len(m.steps) % 10
+			m.step = max(1, (n+1)*m.rate/10-n*m.rate/10)
 		}
 	}
 }
 
 func lufsOf(power float64) float64 { return -0.691 + 10*math.Log10(power) }
+
+const loudFloor = -70
+
+// shortTerm takes the ungated loudness of the last three seconds at each
+// whole second, with silence before the track starts.
+func (m *loudMeter) shortTerm() []float32 {
+	curve := make([]float32, len(m.steps)/10)
+	for i := range curve {
+		end := (i + 1) * 10
+		var sum float64
+		for _, power := range m.steps[max(0, end-30):end] {
+			sum += power
+		}
+		curve[i] = loudFloor
+		if lufs := lufsOf(sum / 30); lufs > loudFloor {
+			curve[i] = float32(lufs)
+		}
+	}
+	return curve
+}
 
 // integrated returns the integrated loudness, in LUFS, or false if what
 // was fed is too short or too quiet to have one.

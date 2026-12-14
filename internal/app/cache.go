@@ -50,6 +50,15 @@ func openLoudness() *player.Loudness {
 	return player.OpenLoudness(filepath.Join(dir, "loudness.json"))
 }
 
+// openCurves opens the short-term loudness kept beside loudness.json.
+func openCurves() *player.Curves {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return player.OpenCurves("")
+	}
+	return player.OpenCurves(filepath.Join(dir, "loudcurve.json"))
+}
+
 // pickCacheFolder asks for the folder to keep the songs played in.
 func (a *app) pickCacheFolder() {
 	start := filepath.Dir(songCacheDir(a.settings.CacheFolder))

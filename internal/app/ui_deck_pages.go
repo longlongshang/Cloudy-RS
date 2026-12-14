@@ -161,7 +161,7 @@ func (a *app) deckTint(pg deckPage) ui.Color {
 	if url := a.deckCover(pg); url != "" {
 		art = a.art.get(netease.Sized(url, 600), true)
 	}
-	_, rich, _ := dailyColors(art)
+	_, rich, _ := deckColors(art, a.pageTone())
 	return rich
 }
 
@@ -193,13 +193,13 @@ func (a *app) deckSheet(c *ui.Context, pg deckPage, back bool, cover string, ope
 	card := ui.ButtonBase(c.Key(deckID(pg))).Height(dailyHeight).Radius(dailyRadius).FocusRing(false).Label(deckName(pg)).TextColor(white)
 	hovered := card.Hovered() && !back
 	a.deckGrip(card, pg)
-	deep, rich, glow := dailyColors(art)
+	deep, rich, glow := deckColors(art, a.pageTone())
 	fade := ui.Animation{Duration: 600 * time.Millisecond}
 	deep, rich, glow = card.AnimateColor("deep", deep, fade), card.AnimateColor("rich", rich, fade), card.AnimateColor("glow", glow, fade)
 	card.Background(deep)
 	lift := card.AnimateTo("lift", b2f(hovered), ui.Snappy)
 	if a.deckFlat(pg) {
-		card.Shadow(0, 14+8*lift, 34+12*lift, -14, a.pal.cardShade)
+		a.deckCardShadow(card, lift)
 	}
 	sweep := float32(0)
 	if hovered && !still {
@@ -375,24 +375,35 @@ func (a *app) radarSheet(c *ui.Context, back bool) {
 // that opens what the calendar holds.
 func (a *app) deckTabs(c *ui.Context, pages []deckPage) {
 	d := &a.deck
+	// All of them, the one that edits too, beside the front page, which is
+	// all of the calendar at rest: shorter, as many as there are need.
+	tall := min(deckTabH, (dailyHeight-2*deckTabTop-deckEditH)/float32(max(len(pages), 1))-deckTabGap)
 	ui.Column(c.Key("tabs")).Absolute().Top(deckTabTop).Right(0).Width(deckTabW + dailyRadius).Gap(deckTabGap).Children(func() {
 		for _, pg := range pages {
 			front := pg == d.front && !d.flipping || d.targeting && pg == d.target
-			tab := ui.ButtonBase(c.Key(pg)).Height(deckTabH).Width(deckTabW + dailyRadius).FocusRing(false).Label("翻到" + deckName(pg))
+			tab := ui.ButtonBase(c.Key(pg)).Height(tall).Width(deckTabW + dailyRadius).FocusRing(false).Label("翻到" + deckName(pg))
 			hovered := tab.Hovered()
 			out := tab.AnimateTo("out", b2f(front)*4+b2f(hovered)*3, ui.Snappy)
 			lit := tab.AnimateTo("lit", 0.55+0.45*b2f(front || hovered), ui.Animation{Duration: 160 * time.Millisecond})
 			tint := tab.AnimateColor("tint", a.deckTint(pg), ui.Animation{Duration: 600 * time.Millisecond})
+			// The front page's, and one under the pointer, in the page's
+			// colors; the rest plain, as the one that edits.
+			k := clamp01((lit - 0.55) / 0.45)
 			tab.Children(func() {
 				ui.Column(c).Absolute().Top(0).Bottom(0).Right(4-out).Width(deckTabW+dailyRadius-4).Radius(8).
-					Background(tint.Mix(ui.RGB(0, 0, 0), 0.35*(1-lit))).Shadow(0, 4, 10, -4, ui.RGBA(0, 0, 0, 0.3)).
-					Padding(0, 0, 0, dailyRadius).AlignItems(ui.Center).Justify(ui.Center).TextColor(white.Alpha(0.5 + 0.5*lit)).Children(func() {
+					Background(a.pal.faint.Alpha(0.6).Mix(tint, k)).Shadow(0, 4, 10, -4, ui.RGBA(0, 0, 0, 0.3*k)).
+					Padding(0, 0, 0, dailyRadius).AlignItems(ui.Center).Justify(ui.Center).TextColor(a.pal.muted.Mix(white, k)).Children(func() {
 					// Characters one over the other; Latin letters stay side by side.
 					if short := deckShort(pg); short == "FM" {
 						ui.Text(c, short).FontSize(10).FontWeight(800).SingleLine()
 					} else {
+						// A half of the bookmark each, the character centered in
+						// it: the line a font's metrics ask for is taller than a
+						// half of the shortest bookmark, and would run out of it.
 						for _, ch := range short {
-							ui.Text(c, string(ch)).FontSize(10.5).FontWeight(700).LineHeight(1.1)
+							ui.Box(c).Height((tall - 2) / 2).Center().Children(func() {
+								ui.Text(c, string(ch)).FontSize(10.5).FontWeight(700).LineHeight(1)
+							})
 						}
 					}
 				})
@@ -402,7 +413,7 @@ func (a *app) deckTabs(c *ui.Context, pages []deckPage) {
 				a.deckLearned()
 			}
 		}
-		edit := ui.ButtonBase(c.Key("deck-edit")).Height(26).Width(deckTabW + dailyRadius).FocusRing(false).Label("编辑台历")
+		edit := ui.ButtonBase(c.Key("deck-edit")).Height(deckEditH).Width(deckTabW + dailyRadius).FocusRing(false).Label("编辑台历")
 		hovered := edit.Hovered()
 		out := edit.AnimateTo("out", b2f(hovered || d.editing)*3, ui.Snappy)
 		edit.Children(func() {

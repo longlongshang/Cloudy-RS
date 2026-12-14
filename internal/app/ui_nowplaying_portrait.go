@@ -52,13 +52,12 @@ func npPortraitCover(w, h float32) float32 {
 // do the lyrics.
 func (a *app) npPortrait(c *ui.Context, tr *netease.Track, art *artwork, accent ui.Color, w, h, calm float32) {
 	padX := npSideX(w)
-	// The comments, out, take their room from the lyrics' right, where the
-	// window has it to spare; the head stays.
-	padR := padX + a.npDrawer*npDrawerRoom(w)
+	// The comments, out, come over the lyrics rather than take their room:
+	// the lines stay where they were, as the head stays (see npNowPlaying).
 	gap := max(40, npGapX(w)*0.75)
 	cover := npPortraitCover(w, h)
 	colW := max(npSideLeast, min(npPortraitColW, w-2*padX-cover-gap))
-	a.more.npPaneW = w - padX - padR
+	a.more.npPaneW = w - 2*padX
 	// As tall as the cover, or as what goes beside it awake if that is
 	// taller: calming folds it up, and the lyrics under it would move.
 	headH := max(cover, a.more.npHeadH)
@@ -87,7 +86,7 @@ func (a *app) npPortrait(c *ui.Context, tr *netease.Track, art *artwork, accent 
 			c.AnimationFrame()
 		}
 		tools := lyricToolsNone
-		pane := ui.Column(c.Key("pane")).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Margin(npPortraitGap, padR, 0, padX)
+		pane := ui.Column(c.Key("pane")).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Margin(npPortraitGap, padX, 0, padX)
 		pane.Children(func() { tools = a.npPaneBody(c, tr, h) })
 		// The lyrics' tools go under the lyrics, in the room the view
 		// leaves at its foot.

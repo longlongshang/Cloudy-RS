@@ -49,38 +49,77 @@ func (a *app) supportPage(k *settingsKit) {
 	a.supportHead(c, ink, wall)
 	a.supportPay(k, ink)
 
-	// The wall.
+	// The wall: the hall open now, those full before it each a strip.
 	supportSection(c, ink, "感谢墙", "只列同意公开的朋友")
 	fill, edge := a.cardColors()
-	ui.Column(c).Padding(24, 26, 24, 26).Gap(18).Radius(26).Background(fill).Border(0.5, edge).Children(func() {
-		seated := wall.seated()
-		seats, next := supportSeats(seated)
-		ui.Row(c).Gap(20).AlignItems(ui.Center).Children(func() {
-			a.supportWallTitle(c, ink, len(seated), seats, 24)
-			a.supportTicket(c, ink, next, 34)
-		})
-		a.supportSeatMap(c, ink, seated, seats, next, 13)
-		ui.Column(c).Gap(10).Children(func() {
-			ui.Row(c).AlignItems(ui.Baseline).Children(func() {
-				supportNum(c, fmt.Sprintf("No.001 – %03d", supportBlock), 15).Grow(1)
-				if len(seated) > 0 {
-					ui.Text(c, "最早的在前").FontSize(12).TextColor(ink.muted)
+	seated := wall.seated()
+	_, next := supportSeats(seated)
+	open := supportHall(next)
+	held, enter, since := a.supportArriving(c, open)
+	card := ui.Column(c).Padding(24, 26, 24, 26).Gap(18).Radius(26).Background(fill).Border(0.5, edge)
+	if since >= 0 {
+		card.Draw(func(p *ui.Painter, r ui.Rect) { p.AnimationFrameRate(60) })
+	}
+	card.Children(func() {
+		hall, swept := open, time.Time{}
+		if held {
+			// The hall just full, as it stands, the light passing over it.
+			hall, swept = open-1, st.arrival.at
+		}
+		those := inHall(seated, hall)
+		if hall > 1 {
+			strips := ui.Column(c.Key("strips")).Gap(8)
+			if !held && enter < 1 {
+				// Folded up out of the hall full, below it.
+				strips.Opacity(enter).Translate(0, 28*(1-enter))
+			}
+			strips.Children(func() {
+				for h := 1; h < hall; h++ {
+					a.supportHallStrip(c, ink, seated, h)
 				}
 			})
-			if len(seated) == 0 {
-				ui.Text(c, "还没有人入座。第一个支持的朋友，会坐在 No.001。").FontSize(13).TextColor(ink.muted).Margin(2, 0, 4, 0)
-				return
-			}
-			a.supportSeatRows(c, ink, seated[:min(len(seated), supportWallRows)], false)
-			if len(seated) > supportWallRows {
-				ui.Row(c).Justify(ui.Center).Margin(4, 0, 0, 0).Children(func() {
-					b := k.button("support-all", fmt.Sprintf("查看全部 %d 位", len(seated)), nil, false, false)
-					if b.Clicked() {
-						a.pressedFrom(b, 999)
-						st.all = true
+		}
+		rest := ui.Column(c.Key("hall")).Gap(18)
+		if !held && enter < 1 {
+			rest.Opacity(enter).Translate(0, -8*(1-enter))
+		}
+		rest.Children(func() {
+			ui.Row(c).Gap(20).AlignItems(ui.Center).Children(func() {
+				a.supportWallTitle(c, ink, hall, len(those), 24)
+				if hall == open {
+					a.supportTicket(c, ink, next, 34)
+				} else {
+					a.supportFull(c, ink, hall, 34, func() { st.hall, st.all = hall+1, true })
+				}
+			})
+			a.supportSeatMap(c, ink, those, hall, next, 13, swept)
+			ui.Column(c).Gap(10).Children(func() {
+				ui.Row(c).AlignItems(ui.Baseline).Children(func() {
+					supportNum(c, hallRange(hall), 15).Grow(1)
+					if len(those) > 0 {
+						ui.Text(c, "最早的在前").FontSize(12).TextColor(ink.muted)
 					}
 				})
-			}
+				shown := min(len(those), supportWallRows)
+				switch {
+				case len(seated) == 0:
+					ui.Text(c, "还没有人入座。第一个支持的朋友，会坐在 No.001。").FontSize(13).TextColor(ink.muted).Margin(2, 0, 4, 0)
+				case len(those) == 0:
+					ui.Text(c, fmt.Sprintf("%s刚开放，下一位支持的朋友会坐在 No.%s。", hallName(hall), seatNo(next))).
+						FontSize(13).TextColor(ink.muted).Margin(2, 0, 4, 0)
+				default:
+					a.supportSeatRows(c, ink, those[:shown], false)
+				}
+				if len(seated) > shown {
+					ui.Row(c).Justify(ui.Center).Margin(4, 0, 0, 0).Children(func() {
+						b := k.button("support-all", fmt.Sprintf("查看全部 %d 位", len(seated)), nil, false, false)
+						if b.Clicked() {
+							a.pressedFrom(b, 999)
+							st.hall, st.all = 0, true
+						}
+					})
+				}
+			})
 		})
 	})
 
@@ -385,4 +424,90 @@ func (a *app) supportTile(c *ui.Context, ink paneInk, key, title string, icon *u
 	if b.Clicked() {
 		act()
 	}
+}
+
+// supportHallStrip is hall h, full and put away above the one open now: a
+// few of its faces, its name, and the way to it.
+func (a *app) supportHallStrip(c *ui.Context, ink paneInk, seated []supporter, h int) {
+	st := &a.support
+	those := inHall(seated, h)
+	title := hallName(h)
+	if h == 1 {
+		title = fmt.Sprintf("首批 %d 位支持者", supportBlock)
+	}
+	sub := hallName(h) + " · " + hallRange(h)
+	if len(those) >= supportBlock {
+		sub += " · 已满座"
+	}
+	b := ui.ButtonBase(c.Key(fmt.Sprint("hall-strip-", h))).Padding(10, 14, 10, 12).Gap(14).Radius(14).
+		AlignItems(ui.Center).FocusRing(false).Label(title + "，" + sub)
+	bg := ink.hover
+	if b.Hovered() {
+		bg = ink.press
+	}
+	b.Background(b.AnimateColor("bg", bg, motionHover)).Border(0.5, ink.line).Children(func() {
+		ui.Row(c).Padding(0, 0, 0, 6).Shrink(0).Children(func() {
+			for i, s := range those[:min(len(those), 5)] {
+				a.supportRound(c.Key(i), s, 26, 11).Margin(0, 0, 0, -6)
+			}
+		})
+		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(14).FontWeight(700).SingleLine()
+			ui.Text(c, sub).FontSize(12).TextColor(ink.muted).SingleLine()
+		})
+		ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).TextColor(a.pal.accent).Children(func() {
+			ui.Text(c, "查看").FontSize(13)
+			ui.Icon(c, iconForward).Size(14, 14)
+		})
+	})
+	if b.Clicked() {
+		a.pressedFrom(b, 14)
+		st.hall, st.all = h, true
+	}
+}
+
+// A hall that opened since the page last showed arrives once: the hall
+// just full stays a moment with a light passing over it, then folds up into
+// its strip, the new one showing under it.
+type supportArrival struct {
+	hall int       // the hall arriving; 0, none
+	at   time.Time // when the light starts
+}
+
+const (
+	supportArriveWait  = 350 * time.Millisecond // the page settles first
+	supportArriveHold  = 1100 * time.Millisecond
+	supportArriveEnter = 450 * time.Millisecond
+)
+
+// supportArriving says, for the hall open now, whether the hall before it
+// is still held, how far the new one has come in (1, in), and 0 while an
+// arrival is under way (-1, none).
+func (a *app) supportArriving(c *ui.Context, open int) (held bool, enter float32, since float32) {
+	st, s := &a.support, &a.settings
+	if s.WallHall != open {
+		if s.WallHall > 0 && open > s.WallHall && a.motion != motionOff {
+			st.arrival = supportArrival{hall: open, at: c.Now().Add(supportArriveWait)}
+		}
+		s.WallHall = open
+		s.save()
+	}
+	if st.arrival.hall != open {
+		return false, 1, -1
+	}
+	el := c.Now().Sub(st.arrival.at)
+	hold, in := supportArriveHold, supportArriveEnter
+	if a.motion != motionFull {
+		// Less motion: no light, no fold; the new hall fades in.
+		hold, in = -supportArriveWait, 200*time.Millisecond
+	}
+	if el < hold {
+		return true, 0, 0
+	}
+	x := clamp01(float32((el - hold).Seconds() / in.Seconds()))
+	if x >= 1 {
+		st.arrival = supportArrival{}
+		return false, 1, -1
+	}
+	return false, 1 - (1-x)*(1-x)*(1-x), 0
 }

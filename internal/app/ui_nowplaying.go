@@ -194,7 +194,12 @@ func (a *app) nowPlayingView(c *ui.Context) {
 	}
 	a.npDrawer = root.AnimateTo("comments", b2f(a.npCommentsOut()), npDrawerMove)
 	root.Children(func() {
-		a.backdrop(c, shown, tint, artOpacity)
+		// 换景 draws a set of its own over the whole view.
+		if lines, _ := a.shownLyrics(); a.sceneOn(lines) {
+			a.sceneStage(c, tr, art, shown, accent)
+		} else {
+			a.backdrop(c, shown, tint, artOpacity)
+		}
 
 		// Over the backdrop, which is positioned too: positioned elements
 		// paint over those in the flow.
@@ -350,13 +355,13 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 		// Calm, the room under the column for the lyrics' tools is gone.
 		foot := lerp(npRowFoot, npCalmFoot, lay)
 		padX := npSideX(w)
-		// The comments, out, take their room from the pane's right, where
-		// the window has it to spare.
-		padR := padX + a.npDrawer*npDrawerRoom(w)
-		a.more.npPaneW = w - padX - padR - side - npGapX(w)
+		// The comments, out, come over the pane rather than take its room:
+		// the lyrics keep the width, and the lines, they had without them
+		// (the user, 2026-12-08: the drawer pushed them to the middle).
+		a.more.npPaneW = w - 2*padX - side - npGapX(w)
 		tabs := npTabsRow(c, w)
 		npFade(reveal(tabs, pointerIn), npCalmFade(calm)).Children(func() { a.paneTabs(c, tabs) })
-		row := ui.Row(c.Key("np-row")).Grow(1).Padding(0, padR, foot, padX).Gap(npGapX(w)).AlignItems(ui.Stretch)
+		row := ui.Row(c.Key("np-row")).Grow(1).Padding(0, padX, foot, padX).Gap(npGapX(w)).AlignItems(ui.Stretch)
 		row.Children(func() {
 			var coverTop float32
 			var volume ui.Element
@@ -458,14 +463,18 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 				// with the pointer, so they sit out of the flow, never over it.
 				b := pane.LayoutBounds()
 				// It stays put as the view calms: the lyrics would slide.
-				if b.H > 0 && coverTop > 0 && calm == 0 {
+				switch {
+				case b.H <= 0 || coverTop <= 0:
+					c.AnimationFrame() // not laid out yet: the next frame places it
+				case calm == 0:
 					if top := max(coverTop-b.Y, npTabsHeight+8); top != a.npPaneTop {
 						a.npPaneTop = top
 						c.AnimationFrame()
 					}
-				} else {
-					c.AnimationFrame() // not laid out yet: the next frame places it
 				}
+				// Calm, it keeps where it was and asks for nothing: it asked
+				// for a frame each frame, at the display's rate for as long as
+				// the view was calm, and every glass over it blurred anew.
 				// Eased: going over to the card or back moves the cover's top,
 				// which the lyrics would follow in one jump.
 				ui.Box(c).Height(pane.AnimateTo("pane-top", a.npPaneTop, ui.Animation{Duration: 300 * time.Millisecond, Ease: motionEase}))
@@ -591,8 +600,8 @@ func (a *app) npInfo(c *ui.Context, tr *netease.Track, titleSize float32) {
 	})
 }
 
-// npActions are the heart, the comments and, in a room, the two listening,
-// by what plays.
+// npActions are the heart, the comments, in a room the two listening, and
+// 添加到歌单, by what plays.
 func (a *app) npActions(c *ui.Context, tr *netease.Track, size float32) {
 	a.likeCountButton(c.Key("like"), tr, size, white.Alpha(0.7))
 	a.commentCountButton(c.Key("comment-count"), tr, size, white.Alpha(0.7))
@@ -601,7 +610,7 @@ func (a *app) npActions(c *ui.Context, tr *netease.Track, size float32) {
 		// does too).
 		a.togetherAvatars(c.Key("together"), size, white, ui.RGB(40, 36, 46))
 	}
-	a.dislikeButton(c, tr, size, white.Alpha(0.7))
+	a.npAddButton(c, tr, size, white.Alpha(0.7))
 }
 
 // npControls are the progress, the times by it, play and the volume, under
@@ -845,7 +854,7 @@ func (a *app) stageBar(c *ui.Context, tr *netease.Track, art *artwork, accent ui
 				})
 				a.likeCountButton(c.Key("like"), tr, 17, white.Alpha(0.6))
 				a.commentCountButton(c.Key("comment-count"), tr, 17, white.Alpha(0.6))
-				a.dislikeButton(c, tr, 17, white.Alpha(0.6))
+				a.npAddButton(c, tr, 17, white.Alpha(0.6))
 				a.songMenu(c.Key("more"), tr, 17, white.Alpha(0.6)).Margin(0, 0, 0, -10)
 			})
 			a.transport(c, white, white.Alpha(0.45), white, 22)
@@ -921,7 +930,7 @@ func (a *app) lyricsPane(c *ui.Context, tr *netease.Track, h float32) lyricToolS
 	}
 	if a.lyricTrack != tr.ID {
 		a.lyricTrack, a.lyricAt = tr.ID, -2
-		a.lyricScroll, a.lyricGlide = ui.ScrollState{}, lyricGlide{}
+		a.lyricScroll, a.lyricGlide, a.lyricDots = ui.ScrollState{}, lyricGlide{}, lyricDots{}
 	}
 	beforeY := a.lyricScroll.Y
 	lag := a.lyricGlide.step(c, &a.lyricScroll)
@@ -967,7 +976,7 @@ func (a *app) lyricsPane(c *ui.Context, tr *netease.Track, h float32) lyricToolS
 		scroll.Invisible()
 	}
 	defer a.quietCard(c, dim, h*0.18)
-	st.quiet = quiet
+	st.quiet, st.dots = quiet, true
 	a.timedLines(c, scroll, lines, pos, cur, lag, st, nil)
 	return lyricToolsAll
 }
@@ -995,6 +1004,7 @@ type linesStyle struct {
 	bounce    float32 // the strength of the automatic scroll's overshoot
 	stagger   bool    // each row follows the spring a little after the one sung
 	quiet     bool
+	dots      bool          // three dots stand through a long break (#428)
 	shift     time.Duration // how early they run, as a line clicked seeks
 }
 
@@ -1008,6 +1018,38 @@ type linesStyle struct {
 func lineEdge(b, view ui.Rect, scrolled, lag float32) float32 {
 	mid := b.Y + b.H/2 - scrolled - lag - view.Y
 	return min(easeRange(mid, 0, npLyricEdge), easeRange(view.H-mid, 0, npLyricEdge))
+}
+
+// placeLine sets line where the lyrics show it, as laid out last in view
+// and held back by rowLag. The column already carries lag, so each row
+// translates only by the difference, including on the arc and drum.
+func (a *app) placeLine(line ui.Element, st linesStyle, view ui.Rect, lag, rowLag float32) {
+	x, y := float32(0), lag-rowLag
+	edge := float32(1)
+	if b := line.LayoutBounds(); st.edges && view.H > 0 && b.H > 0 {
+		if edge = lineEdge(b, view, st.scrolled, rowLag); edge < 1 && st.drumR == 0 {
+			line.Opacity(edge)
+		}
+	}
+	if bounds := line.LayoutBounds(); st.arcRadius > 0 && bounds.H > 0 {
+		// The left end follows a circle; the line turns gently
+		// outward with its radius as the lyrics roll past.
+		r := st.arcRadius
+		dy := bounds.Y + bounds.H/2 - st.arcY + y
+		dy = max(-0.8*r, min(0.8*r, dy))
+		dx := float32(math.Sqrt(float64(r*r - dy*dy)))
+		angle := float32(math.Atan2(float64(dy), float64(dx))) * (0.45 * 180 / math.Pi)
+		line.Rotate(angle * st.tilt)
+		x = max(0, st.arcInset-(r-dx)) * st.tilt
+	}
+	if bounds := line.LayoutBounds(); st.drumR > 0 && bounds.H > 0 {
+		d := npDrumAt(bounds.Y+bounds.H/2-st.arcY+y, st.drumR)
+		// Its light follows the drum frame by frame, not on the
+		// fade's curve, which would lag behind it turning.
+		y += d.shift
+		line.Scale(d.scale, d.scale*d.squash).Opacity(d.light * edge)
+	}
+	line.Translate(x, y)
 }
 
 // timedLines fills scroll with lines that follow the track playing at
@@ -1048,8 +1090,26 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 	g.dragging = false
 	var active ui.Element
 	view := scroll.LayoutBounds()
+	// Through a long break, three dots where the next line will come (#428).
+	d := &a.lyricDots
+	dotsOn := false
+	if st.dots {
+		if next, from, to := interludeAfterLine(lines, cur); next >= 0 && pos >= from && pos < to {
+			if !d.shown || d.next != next {
+				*d = lyricDots{shown: true, fresh: true, next: next}
+			}
+			d.from, d.to, dotsOn = from, to, true
+		} else if next >= 0 && pos < from && pl.Playing() {
+			c.After(from - pos + 20*time.Millisecond)
+		}
+	} else {
+		d.shown = false
+	}
+	// The room they took in the layout the lines were placed by, and
+	// where: they may close up at once this frame.
+	dotsLaid, dotsWere, dotsNext := d.space, d.shown, d.next
 	scroll.Children(func() {
-		column := ui.Column(c).Gap(6)
+		column := ui.Column(c).Gap(interludeGap)
 		column.Children(func() {
 			align := ui.Start
 			if st.center {
@@ -1060,7 +1120,16 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 			// Read every row's input before applying transforms or blur.
 			// These elements live only in this build, never in app state.
 			rows := make([]ui.Element, len(lines))
+			var dots ui.Element
 			for i, l := range lines {
+				// Insert the dots before the next row in layout order, alongside
+				// the buttons whose input we collect before painting.
+				if d.shown && i == d.next {
+					dots = a.interludeDots(c, d, dotsOn, pos, st)
+					if dotsOn {
+						active = dots
+					}
+				}
 				line := ui.ButtonBase(c.Key(i)).Column().AlignItems(align).Padding(10, 12).Radius(14).Gap(6).FocusRing(false).Label(l.Text)
 				rows[i] = line
 				// The row keeps its native click and keyboard actions; crossing
@@ -1088,10 +1157,16 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 			// Keep the arc/drum in that same frame, including the caught lag.
 			st.arcY += inputScroll + lag - beforeInputLag
 			column.Translate(0, -lag)
+			if dots.Valid() {
+				// Keep the intro visible even at the top of the pane.
+				edged := st
+				edged.edges = false
+				a.placeLine(dots, edged, view, lag, lag)
+			}
 			for i, l := range lines {
 				l = a.npLine(l)
 				line := rows[i]
-				on := i == cur
+				on := i == cur && !dotsOn
 				rowLag := lag
 				if len(g.rows) > i {
 					v, _ := g.rowAt(c.Now(), i)
@@ -1119,12 +1194,6 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 					// Nearly gone under a hot comment.
 					alpha *= quietFaded
 				}
-				edge := float32(1)
-				if b := line.LayoutBounds(); st.edges && view.H > 0 && b.H > 0 {
-					if edge = lineEdge(b, view, st.scrolled, rowLag); edge < 1 && st.drumR == 0 {
-						line.Opacity(edge)
-					}
-				}
 				if hovered {
 					line.Background(white.Alpha(0.06))
 				}
@@ -1137,29 +1206,10 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 				} else {
 					line.TransformOrigin(0, 0.5).MarginEnd(max(8, view.W*0.065))
 				}
-				x := float32(0)
-				if bounds := line.LayoutBounds(); st.arcRadius > 0 && bounds.H > 0 {
-					// The left end follows a circle; the line turns gently
-					// outward with its radius as the lyrics roll past.
-					r := st.arcRadius
-					dy := bounds.Y + bounds.H/2 - st.arcY + lag - rowLag
-					dy = max(-0.8*r, min(0.8*r, dy))
-					dx := float32(math.Sqrt(float64(r*r - dy*dy)))
-					angle := float32(math.Atan2(float64(dy), float64(dx))) * (0.45 * 180 / math.Pi)
-					line.Rotate(angle * st.tilt)
-					x = max(0, st.arcInset-(r-dx)) * st.tilt
-				}
-				y := lag - rowLag
-				if bounds := line.LayoutBounds(); st.drumR > 0 && bounds.H > 0 {
-					d := npDrumAt(bounds.Y+bounds.H/2-st.arcY+lag-rowLag, st.drumR)
-					// Its light follows the drum frame by frame, not on the
-					// fade's curve, which would lag behind it turning.
-					y += d.shift
-					line.Scale(d.scale, d.scale*d.squash).Opacity(d.light * edge)
-				}
-				line.Translate(x, y)
-				line.AnimatePose(ui.Pose{Scale: scale}, ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.1}})
-				glows := on && visible && a.settings.NpLight && !st.quiet && !holding
+				a.placeLine(line, st, view, lag, rowLag)
+				line.AnimatePose(ui.Pose{Scale: scale}, a.npLineMotion())
+				lights := visible && a.settings.NpLight && !st.quiet && !holding
+				glows := on && lights
 				line.Children(func() {
 					// The line fades as a pose, in frames that only paint, rather
 					// than building the view at the display's rate as it does.
@@ -1172,39 +1222,45 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 					} else {
 						text.Blur(text.AnimateTo("depth", blur, ui.Animation{Duration: 300 * time.Millisecond}))
 					}
+					var sungAt ui.Element
+					hasSung := false
 					text.Children(func() {
-						ui.Box(c.Key("sung")).Children(func() {
+						sung := ui.Box(c.Key("sung"))
+						sungAt, hasSung = sung, true
+						sung.Children(func() {
 							if len(l.Words) > 0 {
-								// The line sung lights up word by word as it is sung.
 								// Every line of words is built the same, lit or not:
 								// the line coming in turned from one text into
 								// a run per word, laid out anew, and the
 								// lyrics hitched as they moved on (a viewer, 1.3.1).
-								words := ui.RichText(c.Key("words")).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4)
+								// Full motion sweeps across the words. With less motion
+								// the original spans brighten in place, one word at a time.
+								byWord := on && a.motion != motionFull
+								words := ui.RichText(c.Key("words")).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(npLyricSpacing)
 								if st.center {
 									words.TextAlign(ui.Center)
 								}
 								words.Children(func() {
 									for wi, wd := range l.Words {
 										lit := float32(1)
-										if on {
+										if byWord {
 											lit = 0.38 + 0.62*wordLit(wd, pos)
 										}
 										ui.Text(c.Key(wi), wd.Text).TextColor(white.Alpha(lit))
 									}
 								})
-								if on && pl.Playing() {
-									// Words brighten smoothly enough at 25 frames a second.
+								if byWord && pl.Playing() {
 									c.After(40 * time.Millisecond)
 								}
+								if on && !byWord {
+									words.Opacity(0)
+									sung.Draw(func(p *ui.Painter, r ui.Rect) { a.paintLineSung(p, r, l, st) })
+								}
 							} else {
-								t := ui.Text(c, l.Text).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).TextColor(white)
+								t := ui.Text(c, l.Text).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(npLyricSpacing).TextColor(white)
 								if st.center {
 									t.TextAlign(ui.Center)
 								}
-							}
-							if glows {
-								a.lineGlow(c, l, pos, st)
 							}
 						})
 						if l.Translation != "" && a.settings.LyricTrans {
@@ -1220,6 +1276,25 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 							}
 						}
 					})
+					// The glow over the line sung, where it was laid out, outside
+					// the text: in it, the depth blur clearing as the line came on
+					// cut the glow to the text's box, a hard-edged block for the
+					// first 0.3 s of each line (test.41).
+					// It is there, faded out, before the line is sung, and comes
+					// in on the text's own curve as the line does: built only
+					// then, it showed at once, at its full light while the text
+					// was still coming in faint, the glow ahead of the line.
+					if lights && hasSung {
+						if sb, lb := sungAt.LayoutBounds(), line.LayoutBounds(); sb.W > 0 && sb.H > 0 {
+							at := ui.Box(c.Key("glow-at")).Absolute().Left(sb.X-lb.X).Top(sb.Y-lb.Y).Size(sb.W, sb.H).PassThrough()
+							fade := float32(1)
+							if glows {
+								fade = 0
+								at.Children(func() { a.lineGlow(c, l, st) })
+							}
+							at.AnimatePose(ui.Pose{Fade: fade}, ui.Animation{Duration: 380 * time.Millisecond})
+						}
+					}
 				})
 				if line.Clicked() {
 					pl.Seek(l.At - st.shift)
@@ -1251,14 +1326,28 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 	}
 	// Bring the line sung to the center of the arc, or a third of the way down.
 	// Not while the listener looks through the lines.
-	if (cur != a.lyricAt || g.resume) && !holding {
+	// The dots through a break are a place of their own to go to.
+	at := cur
+	if dotsOn {
+		at = -3 - d.next
+	}
+	if (at != a.lyricAt || g.resume) && !holding {
 		if st.focusY == 0 {
 			box = scroll.Bounds()
 		}
 		target := float32(0)
 		if active.Valid() {
 			// Where the glide is going, without where it still is.
-			if lb := active.LayoutBounds(); lb.H > 0 && box.H > 0 {
+			lb := active.LayoutBounds()
+			laid := lb.H > 0
+			if dotsOn {
+				// They grow from nothing: where they will be, open.
+				laid, lb.H = lb.W > 0, interludeHeight(st)
+			} else if dotsWere && dotsNext <= cur {
+				// The dots before it close up: it goes up by their room.
+				lb.Y -= dotsLaid
+			}
+			if laid && box.H > 0 {
 				target = lb.Y - box.Y + a.lyricScroll.Y - box.H*0.3
 				if st.focusY > 0 {
 					target = lb.Y + lb.H/2 - box.Y + a.lyricScroll.Y - st.focusY
@@ -1267,7 +1356,7 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 				return // not laid out yet: the next frame scrolls
 			}
 		}
-		a.lyricAt = cur
+		a.lyricAt = at
 		a.lyricGlide.to(c, &a.lyricScroll, min(max(0, target), a.lyricScroll.MaxY), st.bounce)
 		if a.npK < 0.5 || a.motion == motionOff {
 			// Opening: they are there, rather than scrolling as the view grows.
@@ -1411,10 +1500,16 @@ func (g *lyricGlide) to(c *ui.Context, s *ui.ScrollState, target, bounce float32
 	now := c.Now()
 	lag, v := g.at(now)
 	shown := float64(s.Y) + lag
+	// Spring speed grows with travel. Keep the usual 35 ms stagger for
+	// nearby lines, but shorten it on long seeks so rows cannot overtake
+	// their neighbours and stay on top of them when the listener scrolls.
+	travel := math.Abs(shown - float64(target))
+	stagger := min(1, 4*float64(g.focus.size)/max(1, travel))
 	for i := range g.rows {
 		rowLag, velocity := g.rowAt(now, i)
+		delay := min(time.Duration(abs32(float32(i-g.line)))*35*time.Millisecond, 200*time.Millisecond)
 		g.rows[i] = lyricRowGlide{a: float64(s.Y-target) + rowLag, v: velocity,
-			delay: min(time.Duration(abs32(float32(i-g.line)))*35*time.Millisecond, 200*time.Millisecond)}
+			delay: time.Duration(float64(delay) * stagger)}
 	}
 	g.target, g.pending = target, true
 	g.resume = false
@@ -1422,7 +1517,7 @@ func (g *lyricGlide) to(c *ui.Context, s *ui.ScrollState, target, bounce float32
 	g.start, g.a = now, shown-float64(target)
 	// Long seeks should land gently as well. Limit the bounce of a jump
 	// across many lines without changing the speed of ordinary line changes.
-	strength := float64(bounce) * 220 / max(220, math.Abs(g.a))
+	strength := float64(bounce) * 220 / max(220, travel)
 	ratio := 1 - 0.45*strength
 	g.decay = lyricOmega * ratio
 	g.frequency = lyricOmega * math.Sqrt(1-ratio*ratio)
@@ -1478,4 +1573,16 @@ func (a *app) queuePane(c *ui.Context) {
 		text: white, head: white.Alpha(0.5), artist: white.Alpha(0.55), time: white.Alpha(0.4),
 		on: white.Alpha(0.12), hover: white.Alpha(0.08), pill: white.Alpha(0.1), dark: a.nowPlaying,
 	}, 58, 42)
+}
+
+// npLineMotion is how a line grows as it is sung and shrinks back after: a
+// spring with motion full, a short ease without one lite, at once off.
+func (a *app) npLineMotion() ui.Animation {
+	switch a.motion {
+	case motionOff:
+		return ui.Animation{}
+	case motionLite:
+		return ui.Animation{Duration: 220 * time.Millisecond, Ease: motionEase}
+	}
+	return ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.1}}
 }

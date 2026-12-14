@@ -43,6 +43,13 @@ type settings struct {
 	// LyricFont is the font of the lyrics, in Now Playing and on the
 	// desktop, the same ids as Font: empty follows Font.
 	LyricFont string `json:"lyricFont,omitempty"`
+	// FontLatin and FontJa are the fonts of the app's Latin letters and
+	// digits and of its Japanese, LyricFontLatin and LyricFontJa the
+	// lyrics' (fontLangs): empty follows Font, or LyricFont.
+	FontLatin      string `json:"fontLatin,omitempty"`
+	FontJa         string `json:"fontJa,omitempty"`
+	LyricFontLatin string `json:"lyricFontLatin,omitempty"`
+	LyricFontJa    string `json:"lyricFontJa,omitempty"`
 	// AlbumGrid shows the albums of local music and downloads sorted by
 	// album as a grid of covers rather than a list (ui_album_grid.go).
 	AlbumGrid bool `json:"albumGrid,omitempty"`
@@ -56,6 +63,10 @@ type settings struct {
 	// cover at rest, for the window's own buttons to read over the cover's
 	// colors (#35, PR #40 by mengzi0771). Off, the top shows the cover clear.
 	TopVeil bool `json:"topVeil,omitempty"`
+	// NpGear is which of 播放页 and 歌词 Now Playing's gear opens at:
+	// "nowPlaying" or "lyrics", the one last looked at from there, or ""
+	// for the one of the tab showing (a viewer, 2026-12-10).
+	NpGear string `json:"npGear,omitempty"`
 	// NpLight gives the line sung, the progress bar and the volume a faint
 	// glow in Now Playing (ui_light.go). As for LiquidGlass, off is kept too.
 	NpLight bool `json:"npLight"`
@@ -149,6 +160,12 @@ type settings struct {
 	// TryNoticed is set once the listener was told, at the first launch
 	// after an update, of the liquid glass to try and the analysis pane.
 	TryNoticed bool `json:"tryNoticed,omitempty"`
+	// GroupNoticed is set once the listener was told, at the first launch
+	// after an update, of the QQ group.
+	GroupNoticed bool `json:"groupNoticed,omitempty"`
+	// WallHall is the hall of the thanks wall the support page last showed;
+	// a later one, opened since, is shown arriving once.
+	WallHall int `json:"wallHall,omitempty"`
 	// AlbumSort is how the albums the listener saved are listed: by time,
 	// name or artist; empty for the time.
 	AlbumSort string `json:"albumSort,omitempty"`
@@ -181,6 +198,12 @@ type settings struct {
 	// LyricShift is how many milliseconds a song's lyrics run early, by its
 	// ID, where they don't keep time with it.
 	LyricShift map[int64]int `json:"lyricShift,omitempty"`
+	// SceneSong and SceneArtist are the group of sets 换景 sets a song in,
+	// as the listener chose it for the song or for its first artist, by
+	// their IDs: 0 安静, 1 复古纸感, 2 几何科技, 3 流行高能. A song's own
+	// comes first.
+	SceneSong   map[int64]int `json:"sceneSong,omitempty"`
+	SceneArtist map[int64]int `json:"sceneArtist,omitempty"`
 	// DeskLyrics shows the lyrics in a window of their own, over the others,
 	// at DeskX and DeskY, or at the foot of the screen, DeskScale of their
 	// size as designed. DeskLock lets the pointer through them.
@@ -274,10 +297,14 @@ type settings struct {
 	// StageStyle is how the stage sets its lyrics (stageStyles): empty for
 	// Folia's classic, or the id of another of its visualizers.
 	StageStyle string `json:"stageStyle,omitempty"`
+	// StageIntensity sets how far stage animations move, empty for standard.
+	StageIntensity string `json:"stageIntensity,omitempty"`
 	// StageSparks throws sparks off each word on the stage as it is sung,
 	// whatever its style.
 	StageSparks bool `json:"stageSparks,omitempty"`
 	StageHiRes  bool `json:"stageHiRes,omitempty"`
+	// Chisu is how 尺素 writes (stage_chisu.go), as its menu sets it.
+	Chisu chisuTune `json:"chisu,omitzero"`
 	// Volume is where the volume was left, from 0 to 1.
 	Volume float64 `json:"volume"`
 	// Normalize evens out the loudness of tracks, by what NetEase
@@ -287,6 +314,16 @@ type settings struct {
 	// over CrossfadeSec seconds (0 for 3).
 	Crossfade    bool `json:"crossfade,omitempty"`
 	CrossfadeSec int  `json:"crossfadeSec,omitempty"`
+	// SmartTransition goes from song to song by how each ends and begins,
+	// in place of Crossfade.
+	SmartTransition bool `json:"smartTransition,omitempty"`
+	// BuildUp builds a smart transition up to its drum swap, where the
+	// stems are there (performance mode).
+	BuildUp bool `json:"buildUp,omitempty"`
+	// AutomixUse puts the full-tier models to use in smart transitions,
+	// once downloaded: off until the listener turns it on, for the
+	// memory they take.
+	AutomixUse bool `json:"automixUse,omitempty"`
 	// ClickAdds plays a song clicked in a list after the one playing, the
 	// queue left as it was, instead of the list becoming the queue. Search
 	// always adds, whatever this says.
@@ -308,9 +345,18 @@ type settings struct {
 	// cover's color in place of their own (sceneTints): a pool's
 	// blue-green, an aurora's green. Each is set by itself.
 	SceneCover map[string]bool `json:"sceneCover,omitempty"`
+	// Latent is how the listener has set 隐现 out (latentTune), nil as
+	// Folia sets it; it does so only while LatentTuned, which keeps it for
+	// when it is on again.
+	Latent      *latentTune `json:"latent,omitempty"`
+	LatentTuned bool        `json:"latentTuned,omitempty"`
 	// AppIcon is where the app's icon shows on macOS (appIcons); elsewhere
 	// it is always in the notification area.
 	AppIcon string `json:"appIcon"`
+	// IconLook is the app's icon as it runs (iconLooks): "" the gradient,
+	// "solid", "cat" (the Siamese cat), or "custom", the listener's own
+	// picture.
+	IconLook string `json:"iconLook,omitempty"`
 	// Captions writes down episodes as they play, for their captions,
 	// once the listener has downloaded the model.
 	Captions bool `json:"captions"`
@@ -375,7 +421,7 @@ type settings struct {
 	// empty for the system's default, which it follows.
 	OutputDevice string `json:"outputDevice,omitempty"`
 	// Exclusive has music play through the output alone, at each track's
-	// rate (WASAPI's exclusive mode), on Windows.
+	// rate: WASAPI's exclusive mode on Windows, hog mode on macOS.
 	Exclusive bool `json:"exclusive,omitempty"`
 	// SidebarWidth is how wide the listener dragged the sidebar, 0 for its
 	// own width; SidebarSize how large its rows are: "", large or huge.

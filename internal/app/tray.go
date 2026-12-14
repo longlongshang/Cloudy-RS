@@ -13,17 +13,11 @@ import (
 // While it shows, closing the window leaves the music playing there, until
 // the listener quits; the icon opens the window again.
 
-// trayTemplate is the cat's head of the app's icon, black on
-// transparent for macOS to tint, at 2× of the menu bar's 18 points, as
-// icon/main.go draws it.
+// trayTemplate is the app's C, black on transparent for macOS to tint,
+// at 2× of the menu bar's 18 points, as icon/main.go draws it.
 //
 //go:embed tray/tray-template.png
 var trayTemplate []byte
-
-// trayColor is the app's icon, for the notification area.
-//
-//go:embed tray/tray.png
-var trayColor []byte
 
 // showsTray tells whether the app's icon shows in the menu bar or the
 // notification area.
@@ -60,10 +54,7 @@ func (a *app) syncDock() {
 func (a *app) applyTray() {
 	switch show := showsTray(a.settings); {
 	case show && a.tray == nil:
-		icon, template := trayColor, false
-		if runtime.GOOS == "darwin" {
-			icon, template = trayTemplate, true
-		}
+		icon, template := trayIcon(a.thumbDark)
 		menu := a.trayMenu()
 		if runtime.GOOS == "windows" {
 			menu = nil // Right click belongs to the independent native-UI flyout.

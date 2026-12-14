@@ -310,14 +310,21 @@ func IsPlain(lines []Line) bool {
 	return len(lines) > 0 && lines[0].At >= Untimed
 }
 
-// FromText makes the lines of lyrics a file carries: LRC, timed, when they
-// have its times, else plain lines, one for each line of text.
+// FromText makes the lines of lyrics a file carries: word-timed, when they
+// are NetEase's word-timed lyrics or enhanced LRC (parseWordLRC); LRC,
+// timed, when they have its times; else plain lines, one for each line of
+// text.
 func FromText(text string) []Line {
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	if text == "" {
 		return nil
 	}
-	if lrcTime.MatchString(text) {
+	switch {
+	case hasYRC(text):
+		return parseYRC(text)
+	case lrcTime.MatchString(text) && lrcWordTime.MatchString(text):
+		return parseWordLRC(text)
+	case lrcTime.MatchString(text):
 		return Build(text, "", "")
 	}
 	var lines []Line

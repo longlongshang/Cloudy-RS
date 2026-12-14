@@ -310,7 +310,10 @@ func (a *app) deskMoreView(c *ui.Context) {
 				a.deskGroup(c, "显示", func(rule func()) {
 					a.deskToggle(c, "next", "下一句", "没有翻译时在下方预告下一句", &s.DeskNext, false, lamp)
 					rule()
-					a.deskToggle(c, "words", "逐字高亮", "唱到哪个字亮到哪个字", &s.DeskWords, false, lamp)
+					a.deskToggleDo(c, "words", "整行亮起", "当前这一句整句一起亮起；关闭时唱到哪里亮到哪里", !s.DeskWords, lamp, func(on bool) {
+						s.DeskWords = !on
+						a.deskMoreSet(false)
+					})
 					rule()
 					a.deskToggleDo(c, "swap", "换句动画", "新的一句从下方浮上，上一句向上淡出", !s.DeskStill, lamp, func(on bool) {
 						s.DeskStill = !on

@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
+
+	"netease-music-mygo/internal/lyrics"
 )
 
 // A line too long for the desktop lyrics' room, even smaller, slides along
@@ -57,6 +59,7 @@ type deskScrollLaid struct {
 	colors    []ui.Color
 	w, h      float32
 	run, sung float32
+	edge      float32 // the width of the soft edge of what is sung (sweepEdge)
 }
 
 // deskScrollLay lays out the line m, sung at pos, for sliding.
@@ -86,20 +89,24 @@ func (a *app) deskScrollLay(m deskMain, look deskLook, pos time.Duration) deskSc
 		at = next
 	}
 
-	// How far along the line the singing is: through the word sung, as it
-	// lights, or through the line's time with no words.
+	// How far along the line the singing is: across the word sung, its
+	// spaces left out (lyrics.SungAt, lyrics.Inked), or through the line's
+	// time with no words.
 	if len(m.words) > 0 {
-		rune0 := 0
-		for _, wd := range m.words {
-			n := len([]rune(wd.Text))
-			x0, x1 := deskRunesX(l.glyphs, rune0, rune0+n, func(g deskGlyph) (int, int, float32, float32) { return g.from, g.to, g.x0, g.x1 })
-			switch {
-			case pos >= wd.End:
-				l.sung = x1
-			case pos >= wd.Start:
-				l.sung = x0 + (x1-x0)*wordLit(wd, pos)
+		l.sung = -1
+		if i, f := lyrics.SungAt(m.words, pos); i >= 0 {
+			rune0 := 0
+			for _, wd := range m.words[:i] {
+				rune0 += len([]rune(wd.Text))
 			}
-			rune0 += n
+			text := m.words[i].Text
+			n := len([]rune(text[:lyrics.Inked(text)]))
+			if f >= 1 {
+				n = len([]rune(text))
+			}
+			x0, x1 := deskRunesX(l.glyphs, rune0, rune0+max(n, 1), func(g deskGlyph) (int, int, float32, float32) { return g.from, g.to, g.x0, g.x1 })
+			l.sung = x0 + (x1-x0)*float32(min(f, 1))
+			l.edge = sweepEdge(m.size, min(l.sung-x0, x1-l.sung))
 		}
 	} else if m.end > m.at {
 		l.sung = w * clamp01(float32(pos-m.at)/float32(m.end-m.at))
@@ -141,6 +148,14 @@ func (a *app) deskScrollDraw(c *ui.Context, m deskMain, l deskScrollLaid, off fl
 						lay(i, func(g deskGlyph) ui.Color { return deskEdgeFaded(look.edge, fade(g)) }).
 							Absolute().Left(width * float32(math.Cos(turn))).Top(width * float32(math.Sin(turn)))
 					}
+				}
+				if len(m.words) > 0 && a.settings.DeskWords {
+					// Lit as far as it is sung (deskSwept).
+					deskSwept(c, l.sung, l.edge, m.size, func(key any, lit float32) ui.Element {
+						col := look.unsung.Mix(look.sung, lit)
+						return lay(key, func(g deskGlyph) ui.Color { return deskFaded(col, fade(g)) })
+					})
+					return
 				}
 				lay("ink", func(g deskGlyph) ui.Color {
 					col := look.sung

@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -476,7 +477,8 @@ func (a *app) deskView(c *ui.Context) {
 	a.followCover()
 	s, pl := &a.settings, a.pl
 	lines, _ := a.shownLyrics()
-	pos := a.lyricPos()
+	// Followed smoothly, for the line sung to light smoothly (lyricClock).
+	pos := a.lyricNowOn(&a.deskClock, c.Now(), pl)
 	scale := float32(1)
 	if s.DeskScale > 0 {
 		scale = float32(s.DeskScale)
@@ -610,6 +612,11 @@ func (a *app) deskStanding(c *ui.Context, main deskMain, next string, pos time.D
 			under(a.deskColumns(c, "next", []rune(next), func(int) ui.Color { return look.second }, nextSize, 700, room, look, false))
 		}
 		chars, colors := a.deskChars(main, look, pos)
+		a.deskLit = -1
+		if len(main.words) > 0 && a.settings.DeskWords {
+			a.deskLit = deskSungRunes(main.words, pos)
+		}
+		defer func() { a.deskLit = -1 }()
 		var line ui.Element
 		if main.scroll {
 			line = a.deskScrollColumn(c, main, chars, colors, pos, room, look)
@@ -637,9 +644,19 @@ func (a *app) deskChars(m deskMain, look deskLook, pos time.Duration) ([]rune, [
 		}
 		return chars, colors
 	}
+	// Each character sung through is lit, and those to come, the one being
+	// sung among them, are not: standing, that one is cut across where the
+	// singing is (deskColumn, deskLit).
+	lit := float32(1e9)
+	if a.settings.DeskWords {
+		lit = deskSungRunes(m.words, pos)
+	}
 	for i := range m.words {
-		ink := a.deskInk(look, &m.words[i], pos)
 		for _, r := range m.words[i].Text {
+			ink := look.unsung
+			if float32(len(chars)+1) <= lit+0.001 {
+				ink = look.sung
+			}
 			chars, colors = append(chars, r), append(colors, ink)
 		}
 	}
@@ -742,8 +759,8 @@ func (a *app) deskColumn(c *ui.Context, key int, pieces []deskPiece, color func(
 				if record && k == "ink" {
 					a.deskStood = append(a.deskStood, deskStood{piece: p, size: size, at: box.LayoutBounds()})
 				}
-				box.Children(func() {
-					t := ui.Text(c, p.text).FontSize(size).FontWeight(weight).SingleLine().TextColor(ink(p.at))
+				draw := func(col ui.Color) {
+					t := ui.Text(c, p.text).FontSize(size).FontWeight(weight).SingleLine().TextColor(col)
 					if !p.sideways {
 						t.Absolute().Left(0).Right(0).Top(0).Bottom(0).TextAlign(ui.Center).LineHeight(deskStep)
 						return
@@ -753,6 +770,48 @@ func (a *app) deskColumn(c *ui.Context, key int, pieces []deskPiece, color func(
 					w := p.h - size*0.1 // its room, and a little more: never cut short
 					t.Absolute().Width(w).Height(wide).LineHeight(deskStep).TextAlign(ui.Center).
 						Left((wide - w) / 2).Top((p.h - wide) / 2).Rotate(90)
+				}
+				// The character being sung, of the line sung, is lit down
+				// to where the singing is in it (deskLit).
+				part := float32(0)
+				if record && k == "ink" && a.deskLit >= 0 {
+					part = clamp01((a.deskLit - float32(p.at)) / float32(max(utf8.RuneCountInString(p.text), 1)))
+				}
+				box.Children(func() {
+					draw(ink(p.at))
+					if part <= 0 || part >= 1 {
+						return
+					}
+					// Down the glyph, not its room: upright, where CJK glyphs
+					// are inked, from 0.78 of the size over the baseline to
+					// 0.12 under (measured), the line centered in its room.
+					top, tall := float32(0), p.h
+					if !p.sideways {
+						m := ui.Font{Family: a.deskFamily(), Size: size, Weight: weight}.Metrics()
+						base := (size*deskStep-m.Ascent-m.Descent)/2 + m.Ascent
+						top, tall = base-0.78*size, 0.9*size
+					}
+					y := top + part*tall
+					feather := sweepEdge(size, min(y-top, top+tall-y))
+					cut := func(key any, y0, y1, lit float32) {
+						if y1 <= y0 {
+							return
+						}
+						col := look.unsung.Mix(look.sung, lit)
+						if fade != nil {
+							col = deskFaded(col, fade(p.at))
+						}
+						ui.Box(c.Key(key)).Absolute().Left(0).Top(y0).Width(wide).Height(y1 - y0).ClipY().PassThrough().Children(func() {
+							ui.Box(c.Key("whole")).Absolute().Left(0).Top(-y0).Size(wide, p.h).PassThrough().Children(func() { draw(col) })
+						})
+					}
+					from := max(y-feather/2, 0)
+					cut("lit", 0, from, 1)
+					step := (y + feather/2 - from) / deskSweepBands
+					for b := range deskSweepBands {
+						y0 := from + step*float32(b)
+						cut(deskBand(b), y0, y0+step, 1-(float32(b)+0.5)/deskSweepBands)
+					}
 				})
 			}
 		})
@@ -780,6 +839,9 @@ func (a *app) deskColumn(c *ui.Context, key int, pieces []deskPiece, color func(
 // else: the next line, the next word to light, or a frame while one lights.
 func (a *app) deskNextChange(lines []lyrics.Line, pos time.Duration) time.Duration {
 	const frame = 40 * time.Millisecond
+	// While a word lights, more often: the line lights across it, as far as
+	// it is sung (deskSwept), and moved 40 ms at a time it was seen to step.
+	const lighting = 25 * time.Millisecond
 	wait := time.Second
 	cur := lyrics.Index(lines, pos)
 	if cur+1 < len(lines) {
@@ -791,8 +853,8 @@ func (a *app) deskNextChange(lines []lyrics.Line, pos time.Duration) time.Durati
 				wait = min(wait, wd.Start-pos)
 				break
 			}
-			if pos < max(wd.End, wd.Start+50*time.Millisecond) { // as wordLit lights it
-				return frame
+			if pos < wd.End {
+				return lighting
 			}
 		}
 	}
@@ -878,7 +940,13 @@ func (a *app) deskLine(c *ui.Context, key, text string, words []lyrics.Word, pos
 		var line ui.Element
 		switch {
 		case byWord && a.settings.DeskWords:
-			line = lay("words", func(wd lyrics.Word) ui.Color { return look.unsung.Mix(look.sung, wordLit(wd, pos)) })
+			// Lit as far as it is sung (deskSwept), on its one row.
+			at, edge := a.deskSweepX(words, ui.Font{Family: a.deskFamily(), Size: size, Weight: 800}, pos)
+			line = ui.Box(c.Key("words")).Top(0).Bottom(0).Right(0).PassThrough().Children(func() {
+				deskSwept(c, at, edge, size, func(key any, lit float32) ui.Element {
+					return lay(key, flat(look.unsung.Mix(look.sung, lit)))
+				})
+			})
 		case main:
 			line = lay("words", flat(look.sung))
 		default:
@@ -1354,6 +1422,12 @@ func (a *app) makeMini() {
 // onShowMini, when set, stands in for showMini, for the tests.
 var onShowMini func(*app)
 
+// onCloseMini, when set, stands in for closeMini, for the tests.
+var onCloseMini func(*app)
+
+// onMiniOpen, when set, stands in for the mini window's visibility, for the tests.
+var onMiniOpen func(*app) bool
+
 // showMini puts the player in its small window, in place of the main one: the
 // bar goes there, and the window around it fades.
 func (a *app) showMini() {
@@ -1374,6 +1448,10 @@ func (a *app) showMini() {
 
 // closeMini goes back to the main window: the small one goes back into its bar.
 func (a *app) closeMini() {
+	if onCloseMini != nil {
+		onCloseMini(a)
+		return
+	}
 	if a.morph.win != nil {
 		return
 	}

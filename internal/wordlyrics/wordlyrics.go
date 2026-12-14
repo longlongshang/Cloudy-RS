@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -169,6 +170,7 @@ func trimKugou(lines []lyrics.Line, s Song) []lyrics.Line {
 // also songs of other names and lengths.
 func pick(cs []kugouCandidate, s Song) *kugouCandidate {
 	name := fold(s.Name)
+	artists := append(featuredArtists(s.Name), s.Artists...)
 	for i := range cs {
 		c := &cs[i]
 		gap := time.Duration(c.Duration)*time.Millisecond - s.Length
@@ -178,12 +180,25 @@ func pick(cs []kugouCandidate, s Song) *kugouCandidate {
 		if fold(c.Song) != name {
 			continue
 		}
-		if len(s.Artists) > 0 && c.Singer != "" && !sharesArtist(c.Singer, s.Artists) {
+		if len(s.Artists) > 0 && c.Singer != "" && !sharesArtist(c.Singer, artists) {
 			continue
 		}
 		return c
 	}
 	return nil
+}
+
+var featuringCredit = regexp.MustCompile(`(?i)[\s\p{Z}(（\[【](?:featuring[\s\p{Z}]+|(?:feat|ft)\.[\s\p{Z}]*)([^()（）\[\]【】]+)`)
+
+// featuredArtists reads artist names from a title's featuring credit.
+func featuredArtists(title string) []string {
+	match := featuringCredit.FindStringSubmatch(title)
+	if match == nil {
+		return nil
+	}
+	return strings.FieldsFunc(match[1], func(r rune) bool {
+		return strings.ContainsRune("、/／&＆,，;；", r)
+	})
 }
 
 func sharesArtist(singer string, artists []string) bool {

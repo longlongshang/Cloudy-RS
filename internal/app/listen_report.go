@@ -71,7 +71,7 @@ func (r *weekReport) tracks() []netease.Track {
 // isPhone reports whether NetEase's device name is a phone's or a tablet's.
 func isPhone(dev string) bool {
 	switch dev {
-	case "android", "iphone", "ios", "ipad", "harmony", "harmonyos", "wp", "aphone":
+	case "phone", "android", "iphone", "ios", "ipad", "harmony", "harmonyos", "wp", "aphone":
 		return true
 	}
 	return false

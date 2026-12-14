@@ -33,9 +33,15 @@ type togetherState struct {
 
 	// unstable is whether NetEase stopped answering for a while.
 	unstable bool
-	// told is what the room was last told, or asked the player here to
-	// do: only what differs from it is told.
+	// told is the local playback state already accounted for. Changes
+	// the listener makes from there are told to the room.
 	told togetherTold
+	// toldTrack is the selection behind told. Reopening the same song
+	// creates a new selection, so an earlier load cannot hide a later one.
+	toldTrack *netease.Track
+	applying  bool // synchronous player changes are coming from the room
+	opening   bool // toldTrack is still opening for the room or after a skip
+	localOnly bool // local playback diverged without the listener asking
 	// them is where the other member was last known to be, for the two
 	// drops on the progress bar.
 	them togetherTold
@@ -441,6 +447,7 @@ func (a *app) togetherLeft(end togetherEnd) {
 	a.togetherStop()
 	t.in, t.room, t.open, t.unstable = false, together.Room{}, false, false
 	t.told, t.them = togetherTold{}, togetherTold{}
+	t.toldTrack, t.opening, t.localOnly = nil, false, false
 	t.invited = nil
 	t.gen++
 	if end.songs > 0 || end.length >= time.Minute {
@@ -468,6 +475,7 @@ func (a *app) togetherEnter(room together.Room, quiet bool) {
 	l := a.togetherLocal()
 	now := time.Now()
 	t.told = togetherTold{song: l.Song, playing: l.Playing, pos: l.Position, at: now, list: localKey(l)}
+	t.toldTrack, t.opening, t.localOnly = a.pl.Current(), false, false
 	t.them = t.told
 	t.stop = make(chan struct{})
 	t.sent = make(chan togetherReport, 16)
@@ -495,7 +503,7 @@ func (a *app) togetherLoop(gen int, s *together.Session, stop <-chan struct{}, s
 		// for nothing (togetherPolled redraws what changed).
 		a.onMain(func() {
 			if gen == a.together.gen {
-				local <- a.togetherLocal()
+				local <- a.togetherForPoll()
 			} else {
 				local <- together.Local{}
 			}
@@ -513,6 +521,16 @@ func (a *app) togetherLoop(gen int, s *together.Session, stop <-chan struct{}, s
 		slow := s.Delay() > 2*time.Second
 		a.onMain(func() { a.togetherPolled(gen, f, err, room, ok, slow) })
 	}
+}
+
+// togetherForPoll keeps a local fallback out of the room's heartbeats,
+// even if the player has not announced that it has opened yet.
+func (a *app) togetherForPoll() together.Local {
+	t := &a.together
+	if t.localOnly || (a.pl.SkippedUnplayable() && a.pl.Current() != t.toldTrack) {
+		return together.Local{Song: t.them.song, Playing: t.them.playing, Position: t.them.posAt(time.Now())}
+	}
+	return a.togetherLocal()
 }
 
 // togetherPolled takes what the room said.
@@ -613,10 +631,18 @@ func (a *app) togetherFollow(gen int, f *together.Follow, fresh bool) {
 // togetherPlay does f, with the tracks of its list known.
 func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fresh bool) {
 	t := &a.together
+	t.applying = true
+	defer func() { t.applying = false }()
 	now := time.Now()
-	cur := a.pl.Current()
+	prev := a.pl.Current()
+	wasOpening := t.opening && prev == t.toldTrack
+	var prevSongID int64
+	if prev != nil {
+		prevSongID = prev.ID
+	}
 	name := a.togetherPartnerName()
 	said := ""
+	shared, sharedCommand := false, false
 	if f.Queue != nil {
 		tracks := make([]netease.Track, 0, len(f.Queue))
 		index := map[int64]int{}
@@ -647,30 +673,44 @@ func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fr
 			}
 			start, from, play := 0, a.pl.Position(), a.pl.Playing()
 			if f.Command {
-				start, from, play = index[f.Song], f.Position, f.Playing
-			} else if cur != nil {
-				if i, ok := index[cur.ID]; ok {
-					start = i
-				}
+				start, sharedCommand = index[f.Song]
+			}
+			if sharedCommand {
+				from, play = f.Position, f.Playing
+			} else {
+				// The list is the room's even when the song asked for is
+				// not known here: the song playing goes on in it.
+				start = index[prevSongID]
 			}
 			a.pl.Share(tracks, order, playerMode(f.Mode), start, from, play)
+			shared = true
 		}
 	}
 	if f.Command {
-		cur = a.pl.Current()
-		switch {
-		case cur == nil || cur.ID != f.Song:
-			i := -1
-			for k, tr := range a.pl.Queue() {
+		cur := a.pl.Current()
+		if !sharedCommand && (cur == nil || cur.ID != f.Song) {
+			for i, tr := range a.pl.Queue() {
 				if tr.ID == f.Song {
-					i = k
+					a.pl.Go(i, f.Position, f.Playing)
 					break
 				}
 			}
-			if i >= 0 {
-				a.pl.Go(i, f.Position, f.Playing)
-				said = name + " 切到了《" + a.pl.Queue()[i].Name + "》"
-			}
+			cur = a.pl.Current()
+		}
+		t.them = togetherTold{song: f.Song, playing: f.Playing, pos: f.Position, at: now}
+		t.localOnly = cur == nil || cur.ID != f.Song
+		if t.localOnly && cur == prev && !shared {
+			// The command named a song missing from the local queue.
+			// Keep told where the player was, and show the room's song in them.
+			a.redraw()
+			return
+		}
+		t.natural = false
+		switch {
+		case t.localOnly:
+			// The requested song was selected but immediately skipped.
+		case prevSongID != f.Song:
+			said = name + " 切到了《" + cur.Name + "》"
 			t.songs++
 		default:
 			if a.pl.Playing() != f.Playing {
@@ -687,13 +727,14 @@ func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fr
 				}
 			}
 		}
-		t.them = togetherTold{song: f.Song, playing: f.Playing, pos: f.Position, at: now}
 	}
 	l := a.togetherLocal()
 	t.told = togetherTold{song: l.Song, playing: l.Playing, pos: l.Position, at: now, list: localKey(l)}
-	if f.Command {
-		t.told.song, t.told.playing, t.told.pos = f.Song, f.Playing, f.Position
+	t.toldTrack = a.pl.Current()
+	if t.toldTrack != prev && a.pl.SkippedUnplayable() {
+		t.localOnly = true
 	}
+	t.opening = a.pl.Loading() && (f.Command || wasOpening || t.toldTrack != prev)
 	if said != "" && !fresh {
 		a.say("together", said)
 	}
@@ -705,12 +746,36 @@ func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fr
 // another list. What the room asked for is what it was told already.
 func (a *app) togetherNoteLocal() {
 	t := &a.together
-	if !t.in || t.sent == nil {
+	if !t.in || t.sent == nil || t.applying {
 		return
 	}
 	l := a.togetherLocal()
 	now := time.Now()
 	key := localKey(l)
+	cur := a.pl.Current()
+	state := togetherTold{song: l.Song, playing: l.Playing, pos: l.Position, at: now, list: key}
+	if cur != t.toldTrack {
+		t.opening = false
+	}
+	if (cur != t.toldTrack && a.pl.SkippedUnplayable()) || (t.localOnly && t.natural) {
+		// Keep the room where it is while local playback moves on by itself.
+		t.told, t.toldTrack = state, cur
+		t.natural, t.opening, t.localOnly = false, a.pl.Loading(), true
+		return
+	}
+	if t.opening && !a.pl.Loading() {
+		t.opening = false
+		if key == t.told.list && (l.Playing == t.told.playing || a.pl.Err() != "") {
+			// Opening can clamp the seek, spend time buffering, or fail
+			// and pause. Adopt that local state without telling the room:
+			// a load that failed here is not the listener pausing, so
+			// until they act, the heartbeats keep giving the room its own
+			// state (togetherForPoll) rather than pause it for both.
+			t.localOnly = t.localOnly || l.Playing != t.told.playing
+			t.told = state
+			return
+		}
+	}
 	seek := false
 	switch {
 	case l.Song != t.told.song, l.Playing != t.told.playing, key != t.told.list:
@@ -732,12 +797,12 @@ func (a *app) togetherNoteLocal() {
 			// The song before ended by itself: the leader tells the
 			// room to go on, and this follows it.
 			t.natural = false
-			t.told = togetherTold{song: l.Song, playing: l.Playing, pos: l.Position, at: now, list: key}
+			t.told, t.toldTrack = state, cur
 			return
 		}
 	}
-	t.natural = false
-	t.told = togetherTold{song: l.Song, playing: l.Playing, pos: l.Position, at: now, list: key}
+	t.natural, t.localOnly = false, false
+	t.told, t.toldTrack = state, cur
 	if l.Song != 0 {
 		t.them = t.told
 	}
@@ -830,3 +895,8 @@ func friendsOf(convs []netease.PrivateConversation) []netease.MessageUser {
 func officialAccount(id int64) bool {
 	return id == 1 || id == 9003 || id < 10000
 }
+
+// togetherSmart reports whether songs go into each other by how they end
+// and begin: not in a room, where skipping a song's silence would put the
+// two out of step.
+func (a *app) togetherSmart() bool { return !a.together.in && a.smartTransition() }

@@ -360,9 +360,10 @@ func (a *app) pageDrawer(c *ui.Context, foreground float32) {
 }
 
 // socialPill is a button of a page's header with how many did what it does:
-// the label where none did, or NetEase has not said. what is said of the
-// number as the pointer rests on it, as 人收藏.
-func (a *app) socialPill(c *ui.Context, key string, icon *ui.SVG, label string, n int, what string, fg ui.Color, on bool, fit headFit) ui.Element {
+// the label where none did, or NetEase has not said, or its icon alone
+// where bare. what is said of the number as the pointer rests on it, as
+// 人收藏.
+func (a *app) socialPill(c *ui.Context, key string, icon *ui.SVG, label string, bare bool, n int, what string, fg ui.Color, on bool, fit headFit) ui.Element {
 	p, s := a.pal, &a.more.social
 	bg := p.hover.Over(p.bg)
 	if on {
@@ -377,6 +378,12 @@ func (a *app) socialPill(c *ui.Context, key string, icon *ui.SVG, label string, 
 		s.rolls[key] = st
 	}
 	b := pillBase(c.Key(key), bg, fg).Label(label)
+	if bare && n == 0 {
+		// A round button, as wide as it is high.
+		b.Width(36).PaddingX(0).Justify(ui.Center).Shrink(0)
+		b.Children(func() { ui.Icon(c, icon).Size(15, 15) })
+		return b.Tooltip(label)
+	}
 	b.PaddingX(fit.pad)
 	b.Children(func() {
 		ui.Icon(c, icon).Size(15, 15)
@@ -409,14 +416,14 @@ func grouped(n int) string {
 
 // commentPill brings out the comments of the page, n of them.
 func (a *app) commentPill(c *ui.Context, n int, fit headFit) {
-	if a.socialPill(c, "comments", iconComment, "评论", a.pageCommentCount(n), "条评论", a.pal.text, a.ownCommentsOut(), fit).Clicked() {
+	if a.socialPill(c, "comments", iconComment, "评论", false, a.pageCommentCount(n), "条评论", a.pal.text, a.ownCommentsOut(), fit).Clicked() {
 		a.togglePageComments()
 	}
 }
 
 // sharePill offers the link of a page, of kind, named name, shared n times.
 func (a *app) sharePill(c *ui.Context, kind, name, url string, n int, fit headFit) {
-	b := a.socialPill(c, "share", iconShare, "分享", n, "次分享", a.pal.text, false, fit)
+	b := a.socialPill(c, "share", iconShare, "分享", true, n, "次分享", a.pal.text, false, fit)
 	if b.Clicked() {
 		a.menuBelow(b, false, [][]menuAction{a.linkActions(kind, name, url)}, nil)
 	}
@@ -428,7 +435,7 @@ func (a *app) savePill(c *ui.Context, saved bool, n int, fit headFit) ui.Element
 	if saved {
 		label, icon, color, what = "已收藏", iconHeartFill, a.pal.accent, "人收藏，你已收藏"
 	}
-	return a.socialPill(c, "save", icon, label, n, what, color, false, fit)
+	return a.socialPill(c, "save", icon, label, false, n, what, color, false, fit)
 }
 
 // linkActions are what there is to do with the link of a kind of page, as

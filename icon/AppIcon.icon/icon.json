@@ -1,14 +1,14 @@
 {
   "fill" : {
-    "solid" : "srgb:0.91373,0.82353,0.74510,1.00000"
+    "solid" : "srgb:0.96863,0.90196,0.96078,1.00000"
   },
   "groups" : [
     {
       "layers" : [
         {
           "glass" : false,
-          "image-name" : "cat.png",
-          "name" : "cat"
+          "image-name" : "cloudy.png",
+          "name" : "cloudy"
         }
       ],
       "shadow" : {

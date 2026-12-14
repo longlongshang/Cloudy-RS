@@ -240,6 +240,11 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 	a.npPane = paneStage
 	a.settings.StageSparks = true
 	for _, s := range stageStyles {
+		// 换景 moves all through a song, as a video does: its rain,
+		// clouds and camera.
+		if s.id == "scene" {
+			continue
+		}
 		a.settings.StageStyle = s.id
 		if n := framesAt(a, tt, 18*time.Second); n > 12 {
 			t.Errorf("the stage between lines, in %s: %d frames a second", s.label, n)

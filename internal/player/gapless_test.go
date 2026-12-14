@@ -3,6 +3,7 @@ package player
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -104,8 +105,8 @@ func TestCrossfadeOverlaps(t *testing.T) {
 	if p.tail == nil || p.tail.out == nil {
 		t.Fatal("the song before does not fade out under the next")
 	}
-	if lvl := p.fade.level(time.Now()); lvl > 0.1 {
-		t.Fatalf("next song starts at level %v, not faded in", lvl)
+	if g := p.deck.gainAt(0); g > 0.01 {
+		t.Fatalf("next song starts at gain %v, not faded in", g)
 	}
 	// Pausing cuts the tail.
 	p.TogglePlay()
@@ -129,5 +130,104 @@ func TestCrossfadeFallbackAndSeekBack(t *testing.T) {
 	}
 	if p.fade.to != 1 {
 		t.Fatalf("seeking back fades to %v", p.fade.to)
+	}
+}
+
+// A plain fade takes no more than a quarter of either song, and one cut
+// under leastFade is no fade.
+func TestFadeRoom(t *testing.T) {
+	s := time.Second
+	for _, c := range []struct{ d, out, in, want time.Duration }{
+		{5 * s, 240 * s, 240 * s, 5 * s},
+		{8 * s, 20 * s, 240 * s, 5 * s},
+		{8 * s, 240 * s, 12 * s, 3 * s},
+		{3 * s, 3 * s, 240 * s, 0},
+		{3 * s, 0, 0, 3 * s},
+		{500 * time.Millisecond, 240 * s, 240 * s, 0},
+	} {
+		if got := fadeRoom(c.d, c.out, c.in); got != c.want {
+			t.Errorf("fadeRoom(%v, %v, %v) = %v, want %v", c.d, c.out, c.in, got, c.want)
+		}
+	}
+}
+
+// Songs overlapping in a plain fade cross even in power, the one before
+// fading out under the next as the next fades in.
+func TestCrossfadeIsEvenInPower(t *testing.T) {
+	p, ch := gaplessPlayer(t)
+	p.Crossfade = func() time.Duration { return 3 * time.Second }
+	p.nearEnd(10 * time.Second)
+	waitPreload(t, p, ch)
+	out := p.deck
+	p.nearEnd(2 * time.Second)
+	if p.tail == nil || p.deck == out {
+		t.Fatal("no tail fading out")
+	}
+	in := p.deck
+	from := out.frame(p.tail.out.Duration() - 3*time.Second)
+	for i := range 11 {
+		a := out.gainAt(from + out.frames(time.Duration(i)*300*time.Millisecond))
+		b := in.gainAt(in.frames(time.Duration(i) * 300 * time.Millisecond))
+		if pw := a*a + b*b; math.Abs(pw-1) > 1e-3 {
+			t.Fatalf("at %d0%%: out %v, in %v, power %v", i, a, b, pw)
+		}
+	}
+	if g := out.gainAt(from + out.frames(3*time.Second)); g > 1e-6 {
+		t.Fatalf("the tail ends at %v, not gone", g)
+	}
+}
+
+// A song so short a fade would be most of it changes as it always did.
+func TestCrossfadeSkipsShortSongs(t *testing.T) {
+	p, _ := gaplessPlayer(t)
+	p.Crossfade = func() time.Duration { return 8 * time.Second }
+	p.queue[p.order[1]].Duration = 2500
+	p.nearEnd(time.Second)
+	if p.endFade == p.gen || p.fadeInNext != 0 {
+		t.Fatal("faded into a song too short to fade")
+	}
+}
+
+// With songs set to go into each other, moving on by hand fades the song
+// playing out under the next, briefly, and the next in; set to play one
+// after the other, the song stops at once.
+func TestSkipFades(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		p, ch := gaplessPlayer(t)
+		if on {
+			p.Crossfade = func() time.Duration { return 3 * time.Second }
+		}
+		p.nearEnd(10 * time.Second)
+		waitPreload(t, p, ch)
+		if !p.out.Playing() {
+			t.Fatal("not playing")
+		}
+		was := p.out
+		p.Next()
+		if p.Current().ID != 2 || p.out == nil {
+			t.Fatalf("on %v: next played %d", on, p.Current().ID)
+		}
+		if !on {
+			if p.tail != nil {
+				t.Fatal("off: the song moved on from fades")
+			}
+			continue
+		}
+		if p.tail == nil || p.tail.out != was {
+			t.Fatal("the song moved on from stopped at once")
+		}
+		p.fade.mu.Lock()
+		from, to, d := p.fade.from, p.fade.to, p.fade.dur
+		p.fade.mu.Unlock()
+		if from != 0 || to != 1 || d != skipFade {
+			t.Errorf("the next comes in from %v to %v over %v", from, to, d)
+		}
+		// Moving on again cuts the fade short, and fades what plays now.
+		second := p.out
+		p.Prev()
+		if p.tail == nil || p.tail.out != second {
+			t.Error("moving on again left the first fade")
+		}
+		finishNavigation(t, p, ch)
 	}
 }

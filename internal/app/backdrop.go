@@ -131,6 +131,12 @@ type backdropCache struct {
 	// pointer is the pointer as the silk feels it, swell the music.
 	pointer silkPointer
 	swell   silkSwell
+	// latent is the music as 隐现 takes it, when it was last stepped, and
+	// its mesh, painted at half the window's size.
+	latent     latentState
+	latentAt   time.Time
+	latentMesh *ui.Canvas
+	latentTune latentTune // the tune it was last painted to
 }
 
 // backdrop paints the backdrop behind Now Playing, still or fog.
@@ -152,11 +158,12 @@ func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color, opacity float
 			div = 2
 		}
 		cw, ch := int(r.W/div)+1, int(r.H/div)+1
-		if fog && gpu && scene.silk {
+		if fog && gpu && (scene.silk || scene.latent) {
 			// The silk's highlights are fine lines, which a smaller canvas,
 			// scaled up, shows in steps as they move: it is painted at the
 			// display's own pixels, which it is light enough for (about a
-			// millisecond at 2560×1600 on an integrated GPU).
+			// millisecond at 2560×1600 on an integrated GPU). 隐现's grain is
+			// of whole pixels of the display, which a canvas scaled up blurs.
 			cw, ch = int(r.W*p.Scale())+1, int(r.H*p.Scale())+1
 		}
 		bd := &a.backdropCache
@@ -213,15 +220,53 @@ func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color, opacity float
 				}
 			}
 		}
+		var latent *latentInput
+		if fog && scene.latent {
+			tune := a.settings.latentTune()
+			if moving {
+				dt := now.Sub(bd.latentAt).Seconds()
+				if bd.latentAt.IsZero() || dt > 0.2 {
+					dt = 1.0 / 30
+				}
+				bd.latent.step(dt, bd.speed, lv, live, a.motion != motionFull, tune)
+			}
+			bd.latentAt = now
+			latent = &latentInput{state: bd.latent, grain: gpu, scale: p.Scale(), tune: tune}
+			if art != nil {
+				latent.palette = art.palette
+			}
+		}
 		due := now.Sub(bd.at) >= frame-2*time.Millisecond
-		if bd.canvas == nil || bd.art != art || bd.tint != tint || bd.fog != fog || bd.style != style || moved && due {
+		if bd.canvas == nil || bd.art != art || bd.tint != tint || bd.fog != fog || bd.style != style || latent != nil && latent.tune != bd.latentTune || moved && due {
 			if bd.canvas == nil {
 				bd.canvas = ui.NewCanvas(cw, ch)
 			}
 			bd.art, bd.tint, bd.fog, bd.style, bd.at = art, tint, fog, style, now
+			if latent != nil {
+				bd.latentTune = latent.tune
+			}
+			if latent != nil && gpu && latent.tune.Layers != 1 {
+				// The mesh first, at half the window's size, which the
+				// scene's own pass reads, laying the grain over it.
+				mw, mh := int(r.W/2)+1, int(r.H/2)+1
+				if bd.latentMesh != nil {
+					if w, h := bd.latentMesh.Size(); w != mw || h != mh {
+						bd.latentMesh = nil
+					}
+				}
+				if bd.latentMesh == nil {
+					bd.latentMesh = ui.NewCanvas(mw, mh)
+				}
+				bd.latentMesh.Draw(p, func(cp *ui.Painter) {
+					drawLatentMesh(cp, ui.Rect{W: float32(mw), H: float32(mh)}, tint, latent)
+				})
+				latent.mesh = bd.latentMesh
+			}
 			bd.canvas.Draw(p, func(cp *ui.Painter) {
 				box := ui.Rect{W: float32(cw), H: float32(ch)}
-				if fog {
+				if latent != nil {
+					drawLatent(cp, box, tint, latent)
+				} else if fog {
 					drawSceneDrops(cp, box, style, tint, float32(bd.drift), bass, drops, leaves, silk)
 				} else {
 					drawBackdrop(cp, box, art, tint)

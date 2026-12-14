@@ -1,252 +1,337 @@
 package app
 
 import (
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
-type shortcutEditor struct {
-	open      bool
-	recording string
-	capture   ui.Handle
-	err       string
-	scroll    ui.ScrollState
-}
+// The global keys in the settings (#529): each action in a row of its own
+// in the 快捷键 group of 快捷键与窗口, its keys shown as keycaps. A press
+// on them records new ones, there in the row; its ⌄ records or puts the
+// default back, and its switch turns it off. An action whose keys another
+// app holds has a ⊘ beside its name, at the same place in every row.
 
-func (a *app) openShortcutEditor() {
-	a.keys.setup.open = true
-	a.keys.setup.recording, a.keys.setup.err = "", ""
-	a.keys.setup.scroll = ui.ScrollState{}
-	a.redraw()
+// shortcutEditor is a key being recorded: for which action, since when, the
+// field the keys pressed go to, and what went wrong, said in the row of
+// errFor.
+type shortcutEditor struct {
+	recording string
+	since     time.Time
+	capture   ui.Handle
+	focus     bool // the field is to take the keys, on its next build
+	err       string
+	errFor    string
 }
 
 // shortcutOff is the key of an action the listener turned off, one by one
-// (a viewer, 1.3.1): it then has none, not even its default.
+// (a viewer, 1.3.1): it then has none, not even its default. "off:" and a
+// key is one turned off that had that key, which on again it has back.
 const shortcutOff = "off"
 
-func (a *app) shortcutDisplay(act shortcutAction) string {
-	custom := strings.TrimSpace(a.settings.Shortcuts[act.id])
-	if custom == shortcutOff {
-		return "已禁用"
+// shortcutNameWidth is how wide the name of an action is in its row, the
+// longest included: the ⊘ after it stands in one line down the group.
+const shortcutNameWidth = 140
+
+// iconInUse marks a key another app holds.
+var iconInUse = strokeIcon(`<circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/>`)
+
+// shortcutShown is the key act has, as its row shows it: the one chosen,
+// else the one registered, else its first default; "" for none. held is
+// whether another app holds it, all of its defaults for a default.
+func (a *app) shortcutShown(act shortcutAction) (key string, held bool) {
+	custom, _ := a.shortcutSetting(act.id)
+	held = a.keys.taken[act.id]
+	switch {
+	case custom != "":
+		return custom, held
+	case a.keys.bound[act.id] != "":
+		return a.keys.bound[act.id], false
+	case len(act.keys) > 0:
+		return act.keys[0], held
 	}
-	if !a.settings.GlobalKeys {
-		if custom != "" {
-			return keyLabel(custom)
-		}
-		if len(act.keys) > 0 {
-			return keyLabel(act.keys[0])
-		}
-		return "未设置"
-	}
-	if custom != "" {
-		if a.keys.bound[act.id] == "" {
-			return keyLabel(custom) + "（未注册）"
-		}
-		return keyLabel(custom)
-	}
-	if key := a.keys.bound[act.id]; key != "" {
-		return keyLabel(key)
-	}
-	if len(act.keys) > 0 {
-		return keyLabel(act.keys[0]) + "（默认，未注册）"
-	}
-	return "未设置"
+	return "", false
 }
 
-func shortcutDefaults(act shortcutAction) string {
-	if len(act.keys) == 0 {
-		return "默认未设置"
-	}
-	// Each default, in the order tried: the next where another app holds
-	// the one before.
-	labels := make([]string, len(act.keys))
-	for i, k := range act.keys {
-		labels[i] = keyLabel(k)
-	}
-	return "默认 " + strings.Join(labels, " / ")
+// keysHolder says who holds the keys Cloudy could not register, ready for
+// what follows: "另一个 Cloudy " with its space before the Chinese.
+func (a *app) keysHolder() string {
+	return holderWords(a.keys.holder)
 }
 
-// shortcutEditorDialog lists the global actions and records a new key for
-// one of them, in the settings' card and rows, the keys drawn as keycaps.
-// Escape cancels the recording, not the dialog.
-func (a *app) shortcutEditorDialog(c *ui.Context) {
-	s := &a.keys.setup
-	if !s.open {
-		s.recording = ""
+// holderWords is who, "" for unknown, as the start of a sentence.
+func holderWords(who string) string {
+	if who == "" {
+		return "其他软件"
 	}
-	a.pauseKeys(s.recording != "")
-	ink := a.inkOn(false)
-	w, h := c.Size()
-	a.dialog(c, "shortcut-editor", 0.35, &s.open, func(panel ui.Element) {
-		panel.Width(min(640, w-80)).MaxHeight(min(720, h-56)).TextColor(ink.text)
-		a.dialogPane(panel, 26, false)
-		panel.Children(func() {
-			capture := ui.Box(c.Key("shortcut-capture")).Size(1, 1).Focusable().Bind(&s.capture).AutoFocus()
-			capture.HandleInput(func(ev ui.InputEvent) bool { return a.recordShortcut(ev) })
-			hint := "选择一个功能录制组合键；按 Esc 取消本次录制"
-			if !a.settings.GlobalKeys {
-				hint = "全局快捷键已关闭；可以先保存组合键，开启后生效"
-			}
-			dialogHeader(c, ink, "自定义全局快捷键", hint, func() { s.open = false })
-			k := &settingsKit{a: a, c: c, ink: ink}
-			ui.Scroll(c.Key("shortcut-list")).Grow(1).Shrink(1).TrackScroll(&s.scroll).Padding(0, 28, 4, 28).Children(func() {
-				k.card(func() {
-					for _, act := range shortcutActions {
-						recording := s.recording == act.id
-						k.row(act.label, shortcutDefaults(act), func() {
-							if recording {
-								ui.Text(c, "按下组合键…").FontSize(12.5).FontWeight(600).TextColor(a.pal.accent)
-							} else {
-								keycaps(c, a.shortcutDisplay(act), ink)
-							}
-							label := "录制"
-							if recording {
-								label = "取消"
-							}
-							if k.button("record-"+act.id, label, nil, false, false).Width(72).Justify(ui.Center).Clicked() {
-								if recording {
-									s.recording, s.err = "", ""
-								} else {
-									s.recording, s.err = act.id, ""
-									s.capture.Focus(c)
-								}
-								a.redraw()
-							}
-							// Off, one by one: a key the listener needs in
-							// another app, say. On again, it has its
-							// default.
-							off := strings.TrimSpace(a.settings.Shortcuts[act.id]) == shortcutOff
-							toggle := "禁用"
-							if off {
-								toggle = "启用"
-							}
-							if !recording && k.button("off-"+act.id, toggle, nil, false, false).Width(60).Justify(ui.Center).Clicked() {
-								a.setShortcutOff(act, !off)
-							}
-						})
-					}
+	if last := who[len(who)-1]; last < 0x80 {
+		return who + " "
+	}
+	return who
+}
+
+// holderColor is the color a key held is marked in: the caution's, where
+// Cloudy knows who has it; muted, where it can only say 其他软件.
+func (a *app) holderColor(ink paneInk) ui.Color {
+	if a.keys.holder != "" {
+		return warnColor
+	}
+	return ink.muted
+}
+
+// shortcutsGroup is the 快捷键 group: the switch of all the global keys,
+// then each action, then putting all back as they were.
+func (a *app) shortcutsGroup(k *settingsKit) {
+	s := &a.settings
+	k.group("快捷键", func() {
+		k.row("全局快捷键", "在其他软件里也能用", func() {
+			if n := len(a.keys.taken); s.GlobalKeys && n > 0 {
+				color := a.holderColor(k.ink)
+				ui.Row(k.c).Gap(5).AlignItems(ui.Center).Shrink(1).MinWidth(0).Margin(0, 6, 0, 0).Children(func() {
+					ui.Icon(k.c, iconInUse).Size(15, 15).Shrink(0).TextColor(color)
+					ui.Text(k.c, fmt.Sprintf("%s正在用其中 %d 个", a.keysHolder(), n)).FontSize(14).TextColor(color).SingleLine().Shrink(1).MinWidth(0)
 				})
-				if s.err != "" {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(10, 0, 0, 18).Children(func() {
-						ui.Icon(c, iconWarn).Size(13, 13).TextColor(warnColor)
-						ui.Text(c, s.err).FontSize(12.5).TextColor(warnColor)
+			}
+			k.toggle("global-keys", "全局快捷键", &s.GlobalKeys, false, a.applyGlobalKeys)
+		})
+		for _, act := range shortcutActions {
+			a.shortcutRow(k, act)
+		}
+		k.row("恢复默认快捷键", "自己录的组合键和禁用的都会清掉", func() {
+			k.confirm("shortcut-reset", "恢复", false, func() {
+				a.settings.Shortcuts = nil
+				a.settings.save()
+				a.applyGlobalKeys()
+				a.keys.setup.recording, a.keys.setup.err = "", ""
+				a.toast = "已恢复默认快捷键"
+				a.redraw()
+			})
+		})
+		if k.probe {
+			return
+		}
+		// What the keys pressed while a row records go to: out of the way,
+		// taking no room.
+		st := &a.keys.setup
+		capture := ui.Box(k.c.Key("shortcut-capture")).Absolute().Size(1, 1).Focusable().Bind(&st.capture)
+		capture.HandleInput(func(ev ui.InputEvent) bool { return a.recordShortcut(ev) })
+		if st.focus {
+			st.focus = false
+			st.capture.Focus(k.c)
+		}
+	})
+}
+
+// shortcutRow is act's row: its name, a ⊘ if another app holds its key, its
+// key, its ⌄ and its switch.
+func (a *app) shortcutRow(k *settingsKit, act shortcutAction) {
+	if !k.match(act.label) {
+		return
+	}
+	if k.probe {
+		k.hits++
+		return
+	}
+	c, ink := k.c, k.ink
+	first := k.rows == 0
+	k.rows++
+	line := ink.line.Alpha(0.75)
+	st := &a.keys.setup
+	key, held := a.shortcutShown(act)
+	_, off := a.shortcutSetting(act.id)
+	global := a.settings.GlobalKeys
+	held = held && global && !off
+	recording := st.recording == act.id
+	dim := float32(1)
+	if off || !global {
+		dim = 0.5
+	}
+	ui.Row(c.Key("shortcut-row-"+act.id)).Padding(4, 12, 4, 16).Gap(10).AlignItems(ui.Center).MinHeight(48).
+		Draw(func(p *ui.Painter, b ui.Rect) {
+			if !first {
+				p.Fill(ui.Rect{X: b.X + 16, Y: b.Y, W: b.W - 16, H: 1}, line, 0)
+			}
+		}).
+		Children(func() {
+			ui.Text(c, act.label).FontSize(14).Width(shortcutNameWidth).Shrink(0).SingleLine().Opacity(dim)
+			ui.Box(c).Size(28, 20).Shrink(0).AlignItems(ui.Center).Children(func() {
+				if held {
+					why := a.keysHolder() + "正在用这个组合键，点它换一个"
+					ui.Box(c.Key("in-use-"+act.id)).Size(20, 20).Center().Tooltip(why).Label(why).Children(func() {
+						ui.Icon(c, iconInUse).Size(16, 16).TextColor(a.holderColor(ink))
 					})
 				}
 			})
-			dialogFooter(c, func() {
-				if settingButton(c.Key("shortcut-reset"), ink, "恢复默认", iconReload, false, false).Clicked() {
-					a.settings.Shortcuts = nil
-					a.settings.save()
-					a.applyGlobalKeys()
-					s.recording, s.err = "", ""
-					a.toast = "已恢复默认全局快捷键"
-					a.redraw()
-				}
-				ui.Spacer(c)
-				if primaryButton(c.Key("shortcut-done"), "完成", iconCheck, a.pal, false).Clicked() {
-					s.open = false
+			ui.Spacer(c)
+			if st.errFor == act.id && st.err != "" {
+				ui.Text(c, st.err).FontSize(12.5).TextColor(warnColor).SingleLine().Shrink(1).MinWidth(0)
+			}
+			b := ui.ButtonBase(c.Key("keys-" + act.id)).Height(32).PaddingX(6).Gap(4).Radius(8).AlignItems(ui.Center).Shrink(0).
+				FocusRing(false).Label(act.label + "的组合键").Tooltip("点击录制新的组合键")
+			bg := ui.Transparent
+			if b.Hovered() || recording {
+				bg = ink.hover
+			}
+			b.Background(b.AnimateColor("bg", bg, motionHover))
+			if recording {
+				b.Border(1.5, a.pal.accent)
+			}
+			b.Children(func() {
+				switch {
+				case recording:
+					ui.Text(c, "按下组合键… Esc 取消").FontSize(12.5).FontWeight(600).TextColor(a.pal.accent).SingleLine().Margin(0, 4, 0, 4)
+				case key == "":
+					ui.Text(c, "未设置").FontSize(12.5).TextColor(ink.faint).Margin(0, 4, 0, 4)
+				default:
+					caps := dim
+					if held {
+						caps = 0.45
+					}
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Opacity(caps).Children(func() { keycaps(c, keyLabel(key), ink) })
 				}
 			})
+			if b.Clicked() {
+				if recording {
+					st.recording, st.err = "", ""
+				} else {
+					a.recordFor(act.id)
+				}
+				a.redraw()
+			}
+			more := ui.ButtonBase(c.Key("more-"+act.id)).Size(26, 32).Radius(8).Center().Shrink(0).FocusRing(false).Label(act.label + "的更多选项")
+			mbg := ui.Transparent
+			if more.Hovered() {
+				mbg = ink.hover
+			}
+			more.Background(more.AnimateColor("bg", mbg, motionHover)).Children(func() {
+				ui.Icon(c, iconDown).Size(12, 12).TextColor(ink.faint)
+			})
+			if more.Clicked() {
+				a.menuBelow(more, false, a.shortcutMenu(act, held), nil)
+			}
+			on := !off
+			// Off with all of them, it shows so, and may still be set.
+			sw := settingSwitch(c.Key("on-"+act.id), &on).Label("启用" + act.label + "的快捷键")
+			if !global {
+				sw.Opacity(0.5)
+			}
+			if sw.Changed() {
+				a.setShortcutOff(act, !on)
+			}
 		})
-	})
+}
+
+// shortcutMenu is what act's ⌄ opens: who holds its key, if another app
+// does, then recording a new one and its default back.
+func (a *app) shortcutMenu(act shortcutAction, held bool) [][]menuAction {
+	var groups [][]menuAction
+	if held {
+		who := a.keysHolder() + "正在用"
+		groups = append(groups, []menuAction{{label: who, icon: iconInUse, locked: who + "这个组合键，录一个别的吧"}})
+	}
+	acts := []menuAction{{label: "录制新组合键", icon: iconKeyboard, do: func() { a.recordFor(act.id) }}}
+	if len(act.keys) > 0 {
+		acts = append(acts, menuAction{label: "恢复默认", note: keyLabel(act.keys[0]), icon: iconReload, do: func() { a.resetShortcut(act) }})
+	}
+	return append(groups, acts)
+}
+
+// recordFor starts recording a key for action id.
+func (a *app) recordFor(id string) {
+	st := &a.keys.setup
+	st.recording, st.since, st.focus = id, time.Now(), true
+	st.err, st.errFor = "", ""
+	a.redraw()
+}
+
+// shortcutRecording ends a recording whose row is gone, or whose field the
+// keys no longer go to, a press elsewhere having taken them; and lets the
+// global keys go while one goes on, so that the system does not run them in
+// place of recording them.
+func (a *app) shortcutRecording(c *ui.Context) {
+	st := &a.keys.setup
+	if st.recording != "" {
+		away := !st.focus && !st.capture.Focused(c) && time.Since(st.since) > 300*time.Millisecond
+		if !a.settingsView.open || away {
+			st.recording = ""
+		}
+	}
+	a.pauseKeys(st.recording != "")
 }
 
 // keycaps shows a combination as keys, each on a cap of its own: Ctrl,
 // Alt, then the key.
 func keycaps(c *ui.Context, keys string, ink paneInk) {
-	if keys = strings.TrimSpace(keys); keys == "" || keys == "未设置" || keys == "已禁用" {
-		if keys == "" {
-			keys = "未设置"
-		}
-		ui.Text(c, keys).FontSize(12.5).TextColor(ink.faint)
-		return
+	for i, key := range strings.Split(keys, "+") {
+		ui.Box(c.Key(i)).Height(24).MinWidth(24).PaddingX(7).Radius(8).Center().
+			Background(ink.hover).Border(0.5, ink.line).Shadow(0, 1, 0, 0, ink.line).Children(func() {
+			ui.Text(c, strings.TrimSpace(key)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").SingleLine()
+		})
 	}
-	// What is said of it, as that it is not registered, after the caps.
-	note := ""
-	if i := strings.Index(keys, "（"); i > 0 {
-		keys, note = keys[:i], keys[i:]
-	}
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		defer func() {
-			if note != "" {
-				ui.Text(c, note).FontSize(11.5).TextColor(warnColor).Margin(0, 0, 0, 2)
-			}
-		}()
-		for i, key := range strings.Split(keys, "+") {
-			ui.Box(c.Key(i)).Height(24).MinWidth(24).PaddingX(7).Radius(8).Center().
-				Background(ink.hover).Border(0.5, ink.line).Shadow(0, 1, 0, 0, ink.line).Children(func() {
-				ui.Text(c, strings.TrimSpace(key)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").SingleLine()
-			})
-		}
-	})
 }
 
-// recordShortcut takes the keys pressed while a row is recording.
+// recordShortcut takes the keys pressed while a row records. What is wrong
+// with them is said in the row, which goes on recording.
 func (a *app) recordShortcut(ev ui.InputEvent) bool {
-	s := &a.keys.setup
-	if s.recording == "" || ev.Kind != ui.InputKeyDown {
+	st := &a.keys.setup
+	if st.recording == "" || ev.Kind != ui.InputKeyDown {
 		return false
 	}
 	if ev.Repeat {
 		return true
 	}
 	if ev.Key == ui.KeyEscape {
-		s.recording, s.err = "", ""
-		a.redraw()
-		return true
-	}
-	keys, ok := shortcutFromEvent(ev)
-	if !ok {
-		s.err = "请按 Ctrl/Alt/Super 加一个键，或直接按 F1–F12"
+		st.recording, st.err = "", ""
 		a.redraw()
 		return true
 	}
 	var act shortcutAction
 	for _, candidate := range shortcutActions {
-		if candidate.id == s.recording {
+		if candidate.id == st.recording {
 			act = candidate
 			break
 		}
+	}
+	wrong := func(why string) bool {
+		st.err, st.errFor = why, act.id
+		a.redraw()
+		return true
+	}
+	keys, ok := shortcutFromEvent(ev)
+	if !ok {
+		return wrong("要按 Ctrl/Alt 加一个键，或 F1–F12")
 	}
 	for _, other := range shortcutActions {
 		if other.id == act.id {
 			continue
 		}
-		used := strings.TrimSpace(a.settings.Shortcuts[other.id])
-		if used == "" {
-			used = a.keys.bound[other.id]
+		if _, off := a.shortcutSetting(other.id); off {
+			continue
 		}
-		if used != "" && strings.EqualFold(used, keys) {
-			s.err = "这个组合键已经用于「" + other.label + "」"
-			a.redraw()
-			return true
+		if used, _ := a.shortcutShown(other); used != "" && strings.EqualFold(used, keys) {
+			return wrong("已用于「" + other.label + "」")
 		}
 	}
 	// Held by another app (NetEase's own player holds Ctrl+Alt+M), it would
 	// not work: the listener learns it now, not after saving.
 	if a.settings.GlobalKeys && !strings.EqualFold(a.keys.bound[act.id], keys) {
 		if err := registerShortcut(keys, func() {}); err != nil {
-			s.err = "「" + keyLabel(keys) + "」已被其他软件占用，请换一个组合键"
-			a.redraw()
-			return true
+			return wrong(holderWords(keyHolder()) + "正在用，换一个")
 		}
 		unregisterShortcut(keys)
 	}
 	if a.settings.Shortcuts == nil {
 		a.settings.Shortcuts = map[string]string{}
 	}
+	// Recorded, it is on.
 	a.settings.Shortcuts[act.id] = keys
 	a.settings.save()
 	a.applyGlobalKeys()
-	s.recording, s.err = "", ""
-	switch {
-	case !a.settings.GlobalKeys:
+	st.recording, st.err = "", ""
+	if !a.settings.GlobalKeys {
 		a.toast = "已保存；打开全局快捷键后生效"
-	case a.keys.bound[act.id] == "":
-		a.toast = "已保存，但组合键被其他软件占用"
-	default:
-		a.toast = "已设置 " + act.label + "：" + keyLabel(keys)
 	}
 	a.redraw()
 	return true
@@ -344,20 +429,38 @@ func keyLabel(acc string) string {
 	return strings.Join(parts, "+")
 }
 
-// setShortcutOff turns act's key off, or back on with its default.
+// setShortcutOff turns act's key off, or back on with the key it had: the
+// one chosen, else its default.
 func (a *app) setShortcutOff(act shortcutAction, off bool) {
-	if off {
-		if a.settings.Shortcuts == nil {
-			a.settings.Shortcuts = map[string]string{}
-		}
+	custom, _ := a.shortcutSetting(act.id)
+	if a.settings.Shortcuts == nil {
+		a.settings.Shortcuts = map[string]string{}
+	}
+	switch {
+	case off && custom != "":
+		a.settings.Shortcuts[act.id] = shortcutOff + ":" + custom
+	case off:
 		a.settings.Shortcuts[act.id] = shortcutOff
-		a.toast = "已禁用「" + act.label + "」的快捷键"
-	} else {
+	case custom != "":
+		a.settings.Shortcuts[act.id] = custom
+	default:
 		delete(a.settings.Shortcuts, act.id)
-		a.toast = "已启用「" + act.label + "」的快捷键"
 	}
 	a.settings.save()
 	a.applyGlobalKeys()
-	a.keys.setup.err = ""
+	if a.keys.setup.errFor == act.id {
+		a.keys.setup.err = ""
+	}
+	a.redraw()
+}
+
+// resetShortcut gives act its default keys back, on.
+func (a *app) resetShortcut(act shortcutAction) {
+	delete(a.settings.Shortcuts, act.id)
+	a.settings.save()
+	a.applyGlobalKeys()
+	if a.keys.setup.errFor == act.id {
+		a.keys.setup.err = ""
+	}
 	a.redraw()
 }

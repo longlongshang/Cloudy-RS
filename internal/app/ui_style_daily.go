@@ -140,13 +140,13 @@ func (a *app) styleCard(c *ui.Context, back bool) {
 	card := ui.ButtonBase(c.Key("style")).Height(dailyHeight).Radius(dailyRadius).FocusRing(false).Label("风格推荐").TextColor(white)
 	hovered := card.Hovered() && !back
 	a.deckGrip(card, deckStyle)
-	deep, rich, glow := dailyColors(art)
+	deep, rich, glow := deckColors(art, a.pageTone())
 	fade := ui.Animation{Duration: 600 * time.Millisecond}
 	deep, rich, glow = card.AnimateColor("deep", deep, fade), card.AnimateColor("rich", rich, fade), card.AnimateColor("glow", glow, fade)
 	card.Background(deep)
 	lift := card.AnimateTo("lift", b2f(hovered), ui.Snappy)
 	if a.deckFlat(deckStyle) {
-		card.Shadow(0, 14+8*lift, 34+12*lift, -14, a.pal.cardShade)
+		a.deckCardShadow(card, lift)
 	}
 	sweep := float32(0)
 	if hovered && !still {
@@ -270,14 +270,14 @@ func drawStyleBackdrop(p *ui.Painter, r ui.Rect, blurred *ui.Bitmap, deep, rich,
 			{Color: rich, At: 0}, {Color: deep, At: 0.8},
 		}}, 0)
 		if blurred != nil {
-			p.ImageRegion(blurred, ui.Rect{W: 48, H: 48}, coverRect(r, 48, 48), ui.ImageOptions{Tint: white.Alpha(0.24)})
+			p.ImageRegion(blurred, ui.Rect{W: 48, H: 48}, coverRect(r, 48, 48), ui.ImageOptions{Tint: white.Alpha(0.1)})
 		}
 		p.FillGradient(r, ui.LinearGradient{Angle: angle, Stops: []ui.GradientStop{
 			{Color: deep.Alpha(0), At: 0.25}, {Color: deep.Alpha(0.8), At: 1},
 		}}, 0)
 		if glows {
 			g := 50 + 20*lit
-			p.Shadow(ui.Rect{X: cx - g, Y: cy - g, W: 2 * g, H: 2 * g}, g, 0, 0, 120+40*lit, 30, glow.Alpha(0.22+0.18*lit))
+			p.Shadow(ui.Rect{X: cx - g, Y: cy - g, W: 2 * g, H: 2 * g}, g, 0, 0, 120+40*lit, 30, glow.Alpha(0.3+0.18*lit))
 		}
 		// Light from above, as the pointer comes.
 		p.Shadow(ui.Rect{X: r.X + r.W*0.3, Y: r.Y - 80, W: r.W * 0.4, H: 40}, 20, 0, 0, 120, 0, white.Alpha(0.1*lit))

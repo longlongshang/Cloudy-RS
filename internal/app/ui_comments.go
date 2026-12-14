@@ -350,7 +350,19 @@ func (a *app) commentRow(c *ui.Context, cs *commentState, cm *netease.Comment, n
 	a.commentIn(row)
 	row.Children(func() {
 		a.avatar(c, cm.User.AvatarURL, 34, ink.Alpha(0.1))
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(6).Children(func() {
+		// Its words select by dragging, a word by a double click, and
+		// copy (#488). Selectable text takes the right click into the
+		// framework's menu, so it is there, with the whole comment.
+		content := cm.Content
+		words := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(6).Selectable().SelectionColor(a.pal.accent.Alpha(0.32))
+		words.ContextMenu(func(m *ui.Menu) {
+			m.EditItems()
+			m.Separator()
+			if m.Item("复制评论").Chosen() {
+				copyText(content)
+			}
+		})
+		words.Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, cm.User.Nickname).FontSize(13).FontWeight(600).TextColor(ink.Alpha(0.6)).SingleLine().Shrink(1).MinWidth(0)
 				ui.Spacer(c)

@@ -64,45 +64,82 @@ func wordHeld(wd lyrics.Word, last bool, pos time.Duration) float32 {
 }
 
 // lineGlow is the line sung again in light, blurred around it, as far as it
-// has been sung where it has words: those to come take their room in it,
-// unseen, for nothing to glow ahead of the singer. A word sung keeps a little
-// alpha: at none it would take the color of the text around it, as a span
-// does, which is none for the words to come.
-func (a *app) lineGlow(c *ui.Context, l lyrics.Line, pos time.Duration, st linesStyle) {
+// has been sung where it has words, lit as the line is (paintLineSung) and
+// none of it past the singing, for nothing to glow ahead of the singer; a
+// word held swells in it (wordHeld).
+func (a *app) lineGlow(c *ui.Context, l lyrics.Line, st linesStyle) {
 	gain := a.glowGain()
 	aura := lineAura * gain
-	var line ui.Element
-	if len(l.Words) > 0 {
-		if pos < l.Words[0].Start {
+	if len(l.Words) == 0 {
+		line := ui.Text(c.Key("glow"), l.Text).TextColor(a.glowColor.Alpha(max(min(aura, 1), 0.02)))
+		line.Absolute().Top(0).Left(0).Right(0).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(npLyricSpacing).
+			Blur(st.size * 0.22).PassThrough()
+		if st.center {
+			// Over the line, wrapped and centered as it is.
+			line.TextAlign(ui.Center)
+		}
+		return
+	}
+	// Two lights: a near one, close about the glyphs and brightest where
+	// they are sung, fading behind; and a softer one about the singing
+	// only, gone a word or so behind it. Both fade once the line is sung.
+	// A wide light lingering behind lit the words sung as a slab, a
+	// rectangle of light cut off where the singing was (test.42).
+	a.glowLayer(c, "glow", l, st, glowLayer{blur: 0.08, alpha: aura * 0.85, trail: 1.6, rest: 0.22, swell: gain})
+	a.glowLayer(c, "glow-far", l, st, glowLayer{blur: 0.18, alpha: aura * 0.35, trail: 0.9, rest: 0, swell: gain * 0.6})
+}
+
+// A glowLayer is one light of a line's glow: blurred blur sizes, alpha at
+// the singing, fading behind it to rest of that over about trail sizes,
+// and a word held swelling it by swell.
+type glowLayer struct {
+	blur, alpha, trail, rest, swell float32
+}
+
+// lineAfter is how long a line's glow takes to fade once it is sung.
+const lineAfter = 900 * time.Millisecond
+
+func (a *app) glowLayer(c *ui.Context, key string, l lyrics.Line, st linesStyle, g glowLayer) {
+	glow := a.glowColor
+	ui.Box(c.Key(key)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Blur(st.size * g.blur).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+		lay, row, x, pos, i := a.sweepLaidIn(p, r, l, st)
+		if i < 0 {
 			return
 		}
-		line = ui.RichText(c.Key("glow")).TextColor(a.glowColor.Alpha(0)).Children(func() {
-			for wi, wd := range l.Words {
-				if pos < wd.Start {
-					// Laid out with the rest, unseen: the glow is the line again,
-					// word over word. Only the words sung, it was a shorter
-					// text, set on its own: centered, it grew from the middle
-					// out over a line laid out whole, and it could wrap
-					// elsewhere than the line.
-					ui.Text(c.Key(wi), wd.Text)
-					continue
-				}
-				v := aura * wordLit(wd, pos)
-				if l.Timed {
-					v += wordSwell * gain * wordHeld(wd, wi == len(l.Words)-1, pos)
-				}
-				ui.Text(c.Key(wi), wd.Text).TextColor(a.glowColor.Alpha(max(min(v, 1), 0.02)))
+		feather := sweepEdge(st.size, lay.edgeRoom(i, row, x))
+		// Blurred, the light spreads as far ahead of where it is lit as
+		// behind: lit up to the singing, it showed on the glyphs not sung
+		// yet, ahead of the line. Lit a blur short of it, it is half as
+		// bright at the singing as behind, and fades out ahead.
+		x = glowBack(x, st.size*g.blur, lay.rowStart(row))
+		alpha := g.alpha
+		if l.Timed {
+			if past := pos - max(l.End, l.Words[len(l.Words)-1].End); past > 0 {
+				alpha *= 1 - smoothstep(0, 1, float32(past)/float32(lineAfter))
 			}
-		})
-	} else {
-		line = ui.Text(c.Key("glow"), l.Text).TextColor(a.glowColor.Alpha(max(min(aura, 1), 0.02)))
-	}
-	line.Absolute().Top(0).Left(0).Right(0).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).
-		Blur(st.size * 0.22).PassThrough()
-	if st.center {
-		// Over the line, wrapped and centered as it is.
-		line.TextAlign(ui.Center)
-	}
+		}
+		if alpha <= 0.002 {
+			return
+		}
+		sp := sweepPaint{dim: glow.Alpha(0), bright: glow.Alpha(min(alpha, 1)), swellRow: -1, feather: feather,
+			trail: g.trail * st.size, rest: g.rest}
+		if l.Timed {
+			if v := wordSwell * g.swell * wordHeld(l.Words[i], i == len(l.Words)-1, pos); v > 0 && len(lay.words[i]) > 0 {
+				segs := lay.words[i]
+				sp.swellRow, sp.swellX0, sp.swellX1, sp.swell = segs[0].row, segs[0].x0, segs[0].x1, v
+				for _, s := range segs[1:] {
+					if s.row == segs[0].row {
+						sp.swellX0, sp.swellX1 = min(sp.swellX0, s.x0), max(sp.swellX1, s.x1)
+					}
+				}
+			}
+		}
+		at := ui.Point{X: r.X, Y: r.Y}
+		if st.center {
+			at.X -= 0.25
+		}
+		paintSweep(p, lay, at, row, x, sp)
+	})
 }
 
 // drawBarGlow paints the haze of a bar around fill, to a head at cy. A shadow spreads
@@ -119,3 +156,10 @@ func drawBarGlow(p *ui.Painter, fill ui.Rect, cy float32, color ui.Color, gain f
 
 // glowGain is how far the listener has turned the glow up, 1 as it was tuned.
 func (a *app) glowGain() float32 { return float32(a.settings.GlowLevel) * 2 }
+
+// glowBack returns x moved back by blur, as far as start: where a light
+// blurred by blur is lit to, that it is no further ahead of the singing,
+// at x, than the line lit is.
+func glowBack(x, blur, start float32) float32 {
+	return max(x-blur, min(x, start))
+}

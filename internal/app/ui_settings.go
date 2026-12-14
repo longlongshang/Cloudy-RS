@@ -4,13 +4,12 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-
-	"netease-music-mygo/internal/netease"
 )
 
 type settingsCategory int
@@ -69,6 +68,7 @@ func (a *app) openSettings() {
 	a.dl.pathDraft = a.downloadFolder()
 	a.settingsView.query = ""
 	a.settingsView.open = true
+	a.settingsView.fromNp = false
 	a.showMain()
 	a.redraw()
 }
@@ -114,7 +114,15 @@ func (a *app) settingsPanel(c *ui.Context) {
 					a.settingsBody(c)
 				})
 				ui.Box(c).Absolute().Top(16).Right(16).Children(func() {
-					if iconButton(c.Key("close"), iconX, 14, ink.muted, "关闭").Background(ink.hover).Clicked() {
+					// Over Now Playing in small, pinned under it, it is as
+					// Now Playing's own buttons are: light on a shade.
+					fg, bg := ink.muted, ink.hover
+					if a.previewPinned() {
+						fg, bg = a.inkOn(true).text, ui.RGBA(0, 0, 0, 0.28)
+					}
+					close := iconButton(c.Key("close"), iconX, 14, fg, "关闭")
+					close.Background(close.AnimateColor("pinned", bg, motionHover)).TextColor(close.AnimateColor("pinned-ink", fg, motionHover))
+					if close.Clicked() {
 						a.settingsView.open = false
 					}
 				})
@@ -237,6 +245,7 @@ func (a *app) settingsNavItems(c *ui.Context, ink paneInk, searching bool) {
 		})
 		if button.Clicked() {
 			a.settingsView.tab = settingsCategory(i)
+			a.keepNpGear(a.settingsView.tab)
 			a.settingsView.query = ""
 			a.support.page = false
 		}
@@ -333,7 +342,11 @@ func (k *settingsKit) group(title string, rows func()) {
 	if k.plain {
 		top = 24
 	}
-	ui.Text(k.c, title).FontSize(12.5).FontWeight(600).TextColor(k.ink.muted).Margin(top, 0, 8, 16)
+	if title == "" {
+		ui.Box(k.c).Height(top - 10) // the about card heads its page, untitled
+	} else {
+		ui.Text(k.c, title).FontSize(12.5).FontWeight(600).TextColor(k.ink.muted).Margin(top, 0, 8, 16)
+	}
 	k.card(rows)
 }
 
@@ -709,6 +722,7 @@ func (a *app) settingsBody(c *ui.Context) {
 	// Clear of the pane's round corners, above and below, where its
 	// scroll bar would stand out past them.
 	viewport := ui.Box(c.Key("settings-viewport")).Grow(1).Shrink(1).MinWidth(0).Margin(22, 0, 22, 0)
+	viewport.Draw(func(p *ui.Painter, r ui.Rect) { a.settingsView.viewTop = r.Y })
 	// Keep settings text on the final target. An edge Effect resamples the
 	// entire viewport, softening even the text well outside its fade band.
 	viewport.Children(func() {
@@ -725,7 +739,7 @@ func (a *app) settingsBody(c *ui.Context) {
 			// is drawn on the CPU, and the whole page with it.
 			a.enterAfterPaint(page, ui.Pose{Fade: 1}, motionSwap)
 		}
-		page.Children(func() {
+		body := func() {
 			if k.query == "" {
 				cat := settingsCategories[a.settingsView.tab]
 				if a.settingsView.tab == settingsAbout && a.support.page {
@@ -771,6 +785,17 @@ func (a *app) settingsBody(c *ui.Context) {
 					ui.Icon(c, iconSearch).Size(28, 28).TextColor(k.ink.faint)
 					ui.Text(c, "没有找到「"+strings.TrimSpace(a.settingsView.query)+"」相关的设置").FontSize(14).TextColor(k.ink.muted)
 				})
+			}
+		}
+		page.Children(func() {
+			body()
+			if a.previewPinned() {
+				// Scrolled past, Now Playing in small stays at the top of
+				// the view, where it stood as it reached it, over the
+				// settings passing under it: a scroll's absolute child
+				// stays where it is in it. In the scroll, not over it, so
+				// that the wheel over it scrolls the page.
+				ui.Column(c.Key("np-preview-pin")).Absolute().Top(0).Left(26).Right(30).Children(func() { a.nowPlayingPreview(c, true) })
 			}
 		})
 	})
@@ -852,8 +877,13 @@ func (a *app) scrobbleRow(k *settingsKit) {
 		})
 		return
 	}
-	k.rowOf(settingRow{label: "计入网易云听歌记录", desc: "以网易云 Mac 客户端的身份上报，理论上有账号风险，社区暂无封号案例",
-		tip: "听完或听满 30 秒的歌会计入最近播放、听歌排行和累计听歌，网易云几分钟后才显示。这是网易云未公开的接口，以官方 Mac 客户端的身份发送：理论上存在账号风险，目前社区里还没有因此被封号的案例；网易云也可能随时不再计入。默认关闭", warn: true}, func() {
+	row := settingRow{label: "计入网易云听歌记录", desc: "以网易云 Mac 客户端的身份上报，理论上有账号风险，社区暂无封号案例",
+		tip: "听完或听满 30 秒的歌会计入最近播放、听歌排行和累计听歌，网易云几分钟后才显示。这是网易云未公开的接口，以官方 Mac 客户端的身份发送：理论上存在账号风险，目前社区里还没有因此被封号的案例；网易云也可能随时不再计入。默认关闭", warn: true}
+	if scrobbleNCBL() {
+		row.desc = "以网易云 Windows 客户端的身份上报，理论上有账号风险，社区暂无封号案例"
+		row.tip = "每首歌开始和结束时，像官方 Windows 客户端一样上传加密的播放日志，计入最近播放、听歌足迹和累计听歌，不足 30 秒的由网易云自己标出。这是网易云未公开的接口：理论上存在账号风险，目前社区里还没有因此被封号的案例；网易云也可能随时不再计入。默认关闭"
+	}
+	k.rowOf(row, func() {
 		k.toggle("scrobble", "计入网易云听歌记录", &s.Scrobble, a.profile == nil, nil)
 	})
 }
@@ -882,11 +912,33 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 		k.row("音量均衡", "按网易云测得的响度调整音量，让每首歌听起来一样响", func() {
 			k.toggle("normalize", "音量均衡", &s.Normalize, false, func() { a.pl.SetVolume(a.volume) })
 		})
-		k.row("淡入淡出", "每首歌快结束时渐渐变轻，下一首渐渐响起，两首歌衔接在一起", func() {
-			k.toggle("crossfade", "淡入淡出", &s.Crossfade, false, nil)
+		// Smart, how far it goes is the row's value; otherwise what it is,
+		// its tooltip.
+		transitionRow, desc := k.row, "一首歌放完、接上下一首的方式，只对歌曲生效；开启后手动切歌也会短暂淡入淡出"
+		if s.transition() == transitionSmart && a.smartLevel() != "" {
+			transitionRow, desc = k.stateRow, a.smartLevel()
+		}
+		transitionRow("歌曲过渡", desc, func() {
+			i := s.transition()
+			if k.pickTips("transition", &i, []string{
+				"一首放完再放下一首",
+				"每首歌快结束时渐渐变轻，下一首渐渐响起",
+				"像 DJ 一样接歌：先听两首歌的节奏和结尾，再自动决定是在鼓点上直接切过去，还是慢慢叠过去；两首速度接近时会对齐鼓点。不会盖住最后一句歌词，专辑里连着的歌照原样播放",
+			}, "关闭", "淡入淡出", "智能混音") {
+				s.setTransition(i)
+				a.changed()
+				a.useAutomix()
+			}
 		})
-		if s.Crossfade {
-			k.row("淡入淡出时长", "两首歌重叠的时间", func() {
+		a.automixRow(k, s.transition() == transitionSmart)
+		k.sub("使用完全体", "打开后，换歌前后约两分钟，后台会额外占用 400 MB～1 GB 内存", s.transition() == transitionSmart && a.automixReady(), func() {
+			k.toggle("automix-use", "使用完全体", &s.AutomixUse, false, a.useAutomix)
+		})
+		k.sub("鼓点加花", "换歌前，上一首的鼓越敲越密、越来越快，在下一首进来的那一刻落下", a.automixInUse(), func() {
+			k.toggle("build-up", "鼓点加花", &s.BuildUp, false, nil)
+		})
+		if s.transition() == transitionFade {
+			k.sub("淡入淡出时长", "两首歌最多重叠的时间；歌很短时会缩短，不超过一首的四分之一", true, func() {
 				labels := make([]string, len(crossfadeChoices))
 				chosen := ""
 				for i, n := range crossfadeChoices {
@@ -1048,6 +1100,44 @@ func (a *app) settingsThemeGroup(k *settingsKit) {
 				}
 			})
 		})
+		// The app's icon as it runs: a preview of each, the one chosen
+		// ringed. The listener's own asks for a picture, and for another
+		// once it is the one chosen.
+		where := "任务栏"
+		if runtime.GOOS == "darwin" {
+			where = "程序坞"
+		}
+		k.row("应用图标", "Cloudy 开着时"+where+"里的图标，跟着浅色、深色换配色；桌面和开始菜单里的快捷方式不变", func() {
+			dark := c.Theme().Dark
+			ui.Row(c.Key("icons")).Gap(4).AlignItems(ui.Center).Children(func() {
+				for _, l := range iconLooks {
+					on := s.IconLook == l.id
+					var bmp *ui.Bitmap
+					label := "应用图标：" + l.label
+					tip := label
+					if l.id == "custom" {
+						_, bmp = readCustomIcon(a.customIconAt)
+						switch {
+						case bmp == nil:
+							label = "选一张图片做应用图标"
+						case on:
+							label = "换一张图片做应用图标"
+						}
+						tip = label + "\n" + customIconTip
+					} else {
+						bmp = brandBitmap(l.id, dark)
+					}
+					if a.iconSwatch(c.Key("icon-"+l.id), ink, label, tip, on, bmp) {
+						if l.id == "custom" && (bmp == nil || on) {
+							a.pickCustomIcon()
+							continue
+						}
+						s.IconLook = l.id
+						a.changed()
+					}
+				}
+			})
+		})
 	})
 }
 
@@ -1072,6 +1162,33 @@ func (a *app) accentSwatch(c *ui.Context, ink paneInk, label string, on bool, fi
 		}
 		d := ui.Box(c.Key("dot")).Size(dot, dot).Radius(999).Border(0.5, ink.line)
 		fill(d)
+	})
+	return b.Clicked()
+}
+
+// iconSwatch is a preview of an app icon: the icon at 26, ringed while it
+// is chosen and lifting a little under the pointer, or a plus where there
+// is no picture yet. It reports a click.
+func (a *app) iconSwatch(c *ui.Context, ink paneInk, label, tip string, on bool, bmp *ui.Bitmap) bool {
+	const box, icon = 34, 26
+	b := ui.ButtonBase(c).Size(box, box).Radius(8).Center().FocusRing(false).Label(label).Tooltip(tip)
+	ring := b.AnimateTo("ring", b2f(on), motionHover)
+	pose := ui.Pose{}
+	if b.Hovered() && !on {
+		pose.Scale = 1.08
+	}
+	b.AnimatePose(a.pressedLift(b, pose), motionHover)
+	b.Children(func() {
+		if ring > 0.01 {
+			ui.Box(c.Key("ring")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(8).Border(2, ink.text.Alpha(ring)).PassThrough()
+		}
+		if bmp == nil {
+			ui.Box(c.Key("none")).Size(icon-2, icon-2).Radius(8).Background(ink.hover).Center().Children(func() {
+				ui.Icon(c, iconPlus).Size(12, 12).TextColor(ink.muted)
+			})
+			return
+		}
+		ui.Image(c.Key("icon"), bmp).Size(icon, icon).Fit(ui.Contain)
 	})
 	return b.Clicked()
 }
@@ -1295,22 +1412,7 @@ func cacheAmount(n int64) string {
 
 func (a *app) settingsSystemPage(k *settingsKit) {
 	s := &a.settings
-	k.group("快捷键", func() {
-		// Some taken by other programs is how it stands: the row's value.
-		keysRow, keys := k.row, "在其他软件里也能用"
-		if s.GlobalKeys && a.keys.taken > 0 {
-			keysRow, keys = k.stateRow, fmt.Sprintf("有 %d 组被其他软件占用", a.keys.taken)
-		}
-		keysRow("全局快捷键", keys, func() {
-			k.toggle("global-keys", "全局快捷键", &s.GlobalKeys, false, a.applyGlobalKeys)
-		})
-		k.sub("自定义快捷键", "", s.GlobalKeys, func() {
-			if b := k.button("shortcut-custom", "自定义…", nil, false, false); b.Clicked() {
-				a.growFrom("shortcut-editor", b, 14)
-				a.openShortcutEditor()
-			}
-		})
-	})
+	a.shortcutsGroup(k)
 	k.group("启动", func() {
 		login := a.openAtLogin()
 		k.row("开机时启动", onSystem("登录", "后自动打开 Cloudy"), func() {
@@ -1383,12 +1485,13 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 
 func (a *app) settingsAboutPage(k *settingsKit) {
 	s := &a.settings
-	k.group("软件信息", func() {
-		k.block("软件信息 版本 源码 原项目 开源 "+mygo.App.Version(), func() { a.aboutCard(k) })
+	k.group("", func() {
+		k.block("软件信息 版本 当前版本 检查更新 源码 原项目 开源 "+mygo.App.Version(), func() { a.aboutCard(k) })
 	})
 	k.group("支持作者", func() {
 		k.block(supportWords, func() { a.supportCard(k) })
 	})
+	a.talkGroup(k)
 	if a.updates {
 		k.group("更新", func() {
 			// When it last looked is the row's value; what it does, its
@@ -1406,7 +1509,7 @@ func (a *app) settingsAboutPage(k *settingsKit) {
 				k.toggle("update-downloads", "自动安装更新", &s.UpdateInstall, false, nil)
 			})
 			a.channelRow(k)
-			k.row("下载源", "应用从 GitHub 检查版本和读取校验值。下载更新包时，自动模式先试 GitHub，再试镜像源", func() {
+			k.row("下载源", "应用从 GitHub 的 "+updateRepo+" 检查版本和读取校验值。下载更新包时，自动模式先试 GitHub，再试镜像源", func() {
 				sources := updateSources()
 				labels := make([]string, len(sources))
 				chosen := sources[0].label
@@ -1421,23 +1524,8 @@ func (a *app) settingsAboutPage(k *settingsKit) {
 					a.changed()
 				})
 			})
-			k.row("当前版本 "+mygo.App.Version(), "新版本来自 GitHub 的 "+updateRepo, func() {
-				if k.button("check-updates", "检查更新", nil, false, false).Clicked() {
-					a.checkForUpdates()
-				}
-			})
 		})
 	}
-	k.group("反馈", func() {
-		k.block("反馈 建议 问题 bug 私信 邮件", func() { a.feedbackCard(k.c, k.ink) })
-		k.row("诊断日志", "netease.log 记录与网易云之间的请求和登录过程，不含 Cookie 原文；crash.log 记录闪退时的错误。遇到登录失效或闪退时，把这两个文件发给作者", func() {
-			if k.button("diag-log", "在文件夹中显示", iconFolder, false, false).Clicked() {
-				if path := netease.DiagLogPath(); path != "" {
-					mygo.Shell.ShowItemInFolder(path)
-				}
-			}
-		})
-	})
 }
 
 // settingSlider is a slider of a setting, from 0 to 1, with how far it is
@@ -1477,3 +1565,6 @@ func (a *app) settingSlider(c *ui.Context, label string, v *float64, on bool, in
 		ui.Text(c, fmt.Sprintf("%d%%", int(*v*100+0.5))).FontSize(12).FontFeatures("tnum").TextColor(ink.muted).Width(36).TextAlign(ui.End)
 	})
 }
+
+// searching reports whether the settings show what a search found.
+func (v *settingsView) searching() bool { return strings.TrimSpace(v.query) != "" }

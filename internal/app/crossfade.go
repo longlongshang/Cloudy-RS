@@ -13,11 +13,36 @@ func (a *app) crossfadeSec() int {
 	return 3
 }
 
-// crossfade is how long songs fade into each other, 0 with the setting
-// off.
+// The ways one song goes into the next, as 歌曲过渡 picks among them.
+const (
+	transitionOff = iota
+	transitionFade
+	transitionSmart
+)
+
+// transition is how one song goes into the next.
+func (s *settings) transition() int {
+	switch {
+	case s.SmartTransition:
+		return transitionSmart
+	case s.Crossfade:
+		return transitionFade
+	}
+	return transitionOff
+}
+
+func (s *settings) setTransition(i int) {
+	s.Crossfade, s.SmartTransition = i == transitionFade, i == transitionSmart
+}
+
+// crossfade is how long songs fade into each other, 0 for not at all.
 func (a *app) crossfade() time.Duration {
-	if !a.settings.Crossfade {
+	if a.settings.transition() != transitionFade {
 		return 0
 	}
 	return time.Duration(a.crossfadeSec()) * time.Second
 }
+
+// smartTransition reports whether songs go into each other by how they end
+// and begin.
+func (a *app) smartTransition() bool { return a.settings.transition() == transitionSmart }

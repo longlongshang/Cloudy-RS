@@ -23,6 +23,8 @@ type fontPicker struct {
 	// lyric says the font chosen is the lyrics' (settings.LyricFont),
 	// not the app's.
 	lyric bool
+	// lang is the language it is chosen for (fontLangs).
+	lang int
 }
 
 // moreFonts is the last choice of the font select, which opens the picker.
@@ -32,9 +34,9 @@ const moreFonts = "更多字体…"
 // drawn in its own font, which DirectWrite loads the first time.
 const fontPickerLimit = 200
 
-func (a *app) openFontPicker(lyric bool) {
+func (a *app) openFontPicker(lyric bool, lang int) {
 	p := &a.settingsView.fontPick
-	p.open, p.query, p.scroll, p.lyric = true, "", ui.ScrollState{}, lyric
+	p.open, p.query, p.scroll, p.lyric, p.lang = true, "", ui.ScrollState{}, lyric, lang
 	p.names = systemFontNames()
 	a.redraw()
 }
@@ -42,11 +44,8 @@ func (a *app) openFontPicker(lyric bool) {
 // setFont makes id the app's font, or the lyrics' when the picker was
 // opened for them.
 func (a *app) setFont(id string) {
-	if a.settingsView.fontPick.lyric {
-		a.settings.LyricFont = id
-	} else {
-		a.settings.Font = id
-	}
+	p := &a.settingsView.fontPick
+	*a.fontSetting(p.lyric, p.lang) = id
 	a.loadFont()
 	a.changed()
 	a.redraw()
@@ -62,9 +61,13 @@ func (a *app) fontPickerDialog(c *ui.Context) {
 		panel.Width(min(560, w-80)).Height(min(640, h-56)).TextColor(ink.text)
 		a.dialogPane(panel, 26, false)
 		panel.Children(func() {
+			lang := fontLangs[min(max(p.lang, 0), len(fontLangs)-1)]
 			title := "选择界面字体"
 			if p.lyric {
 				title = "选择歌词字体"
+			}
+			if p.lang != langChinese {
+				title = "选择" + lang.label + title[len("选择"):]
 			}
 			dialogHeader(c, ink, title, "本机已安装的字体；缺少的汉字会用默认字体显示", func() { p.open = false })
 			field := ui.Row(c).Height(34).PaddingX(12).Gap(7).Radius(999).AlignItems(ui.Center).Margin(0, 28, 10, 28)
@@ -94,10 +97,7 @@ func (a *app) fontPickerDialog(c *ui.Context) {
 				}
 				shown = append(shown, name)
 			}
-			chosen := a.settings.Font
-			if p.lyric {
-				chosen = a.settings.LyricFont
-			}
+			chosen := *a.fontSetting(p.lyric, p.lang)
 			ui.Scroll(c.Key("font-list")).Grow(1).Shrink(1).TrackScroll(&p.scroll).Padding(0, 20, 4, 20).Children(func() {
 				if len(shown) == 0 {
 					ui.Text(c, "没有找到匹配的字体").FontSize(13).TextColor(ink.faint).Margin(24, 0, 0, 10)
@@ -114,7 +114,7 @@ func (a *app) fontPickerDialog(c *ui.Context) {
 					row.Children(func() {
 						ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 							ui.Text(c, name).FontSize(12).TextColor(ink.muted).SingleLine()
-							ui.Text(c, "云音乐 Cloudy 0123").Font(name).FontSize(16).SingleLine()
+							ui.Text(c, lang.sample).Font(name).FontSize(16).SingleLine()
 						})
 						if id == chosen {
 							ui.Icon(c, iconCheck).Size(14, 14).Shrink(0).TextColor(a.pal.accent)

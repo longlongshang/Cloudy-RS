@@ -76,11 +76,16 @@ func TestZoomShortcuts(t *testing.T) {
 	}
 }
 
-// Off, the line sung in Now Playing lights whole, as one with no words.
+// With 整行亮起 on, the line sung in Now Playing lights whole, as one with
+// no words; and so does one whose words have no times of their own.
 func TestNowPlayingWordsSwitch(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	l := lyrics.Line{Text: "谁知道这份渴望", Words: []lyrics.Word{{Text: "谁知道"}, {Text: "这份渴望"}}}
+	spread := lyrics.Line{Text: "谁知道这份渴望", Words: []lyrics.Word{{Text: "谁知道"}, {Text: "这份渴望"}}}
+	if got := a.npLine(spread); len(got.Words) != 0 || got.Text != spread.Text {
+		t.Fatalf("words timed only by line lit word by word: %+v", got)
+	}
+	l := lyrics.Line{Text: "谁知道这份渴望", Timed: true, Words: []lyrics.Word{{Text: "谁知道"}, {Text: "这份渴望"}}}
 	if len(a.npLine(l).Words) != 2 {
 		t.Fatal("not word by word by default")
 	}

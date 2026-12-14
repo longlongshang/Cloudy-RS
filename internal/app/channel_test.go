@@ -42,6 +42,19 @@ func TestReleaseTag(t *testing.T) {
 	}
 }
 
+// Previews are made for macOS and Linux too, whose listeners choose the
+// channel as on Windows: a preview installed by hand there, before
+// 1.5.0-preview.2, never heard of the next.
+func TestPreviewsOnEveryDesktop(t *testing.T) {
+	for goos, want := range map[string]bool{
+		"windows": true, "darwin": true, "linux": true, "android": false, "js": false,
+	} {
+		if got := previewsOn(goos); got != want {
+			t.Errorf("%s: %v, want %v", goos, got, want)
+		}
+	}
+}
+
 // The first launch after the update asks for a channel, before it says what
 // the update brought, and asks once: closed without an answer, the channel
 // stays the releases.

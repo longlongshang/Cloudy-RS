@@ -112,8 +112,8 @@ func TestNowPlayingSpaceLeavesForegroundInput(t *testing.T) {
 	a.naming.open = false
 	tt.Frame()
 	tt.Advance(time.Second)
-	a.keys.setup.open = true
-	a.keys.setup.recording = "play"
+	a.openSettingsAt(settingsSystem)
+	a.recordFor("play")
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Key(0, ui.KeySpace)

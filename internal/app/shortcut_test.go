@@ -106,14 +106,39 @@ func TestShortcutRegisterFailure(t *testing.T) {
 	unregisterShortcut = func(string) {}
 	defer func() { registerShortcut, unregisterShortcut = oldRegister, oldUnregister }()
 	a.applyGlobalKeys()
-	if a.keys.taken != len(shortcutActions) || len(a.keys.bound) != 0 {
-		t.Fatalf("taken %d, keys %v", a.keys.taken, a.keys.bound)
+	keyed := 0
+	for _, act := range shortcutActions {
+		if len(act.keys) > 0 {
+			keyed++
+		}
+	}
+	// 再听一遍 has no key unless chosen: none held, none taken.
+	if len(a.keys.taken) != keyed || a.keys.taken["again"] || len(a.keys.bound) != 0 {
+		t.Fatalf("taken %v, keys %v", a.keys.taken, a.keys.bound)
 	}
 }
 
-// The settings' Custom button opens the editor, where a recorded key is
-// saved for the action chosen.
-func TestShortcutEditorFromSettings(t *testing.T) {
+// Who holds the keys is told by who runs: another Cloudy first, which took
+// the same defaults, then NetEase's player; Cloudy's own tools hold none.
+func TestHolderOf(t *testing.T) {
+	for _, c := range []struct {
+		names []string
+		want  string
+	}{
+		{[]string{"explorer.exe", "Cloudy.exe"}, "另一个 Cloudy"},
+		{[]string{"cloudmusic.exe", "Cloudy Test.exe"}, "另一个 Cloudy"},
+		{[]string{"cloudmusic.exe", "cloudy-dev-mcp.exe"}, "网易云音乐"},
+		{[]string{"cloudy-dev-mcp.exe", "wpscloudsvr.exe"}, ""},
+	} {
+		if got := holderOf(c.names); got != c.want {
+			t.Errorf("holderOf(%q) = %q, want %q", c.names, got, c.want)
+		}
+	}
+}
+
+// In the settings, a press on an action's keys records new ones, there in
+// its row, and saves them (#529).
+func TestShortcutRecordedInItsRow(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	oldRegister, oldUnregister := registerShortcut, unregisterShortcut
@@ -124,17 +149,17 @@ func TestShortcutEditorFromSettings(t *testing.T) {
 	a.openSettingsAt(settingsSystem)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	if err := tt.Click("自定义…"); err != nil {
+	if !tt.HasText("再听一遍") {
+		t.Fatalf("rows %q", tt.Texts())
+	}
+	if err := tt.Click("播放/暂停的组合键"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("自定义全局快捷键") {
-		t.Fatalf("editor texts %q", tt.Texts())
-	}
-	if err := tt.Click("录制"); err != nil {
-		t.Fatal(err)
-	}
 	tt.Frame()
+	if a.keys.setup.recording != "play" || !tt.HasText("按下组合键… Esc 取消") {
+		t.Fatalf("not recording: %q", a.keys.setup.recording)
+	}
 	tt.Key(ui.Ctrl|ui.Alt, ui.KeyK)
 	tt.Frame()
 	if got := a.settings.Shortcuts["play"]; got != "Ctrl+Alt+K" {
@@ -142,8 +167,9 @@ func TestShortcutEditorFromSettings(t *testing.T) {
 	}
 }
 
-// With NM_FRAMES set, saves the shortcut editor at regular and compact sizes.
-func TestShortcutEditorFrames(t *testing.T) {
+// With NM_FRAMES set, saves the shortcut rows at regular and compact sizes,
+// another Cloudy holding some of the keys.
+func TestShortcutRowsFrames(t *testing.T) {
 	dir := os.Getenv("NM_FRAMES")
 	if dir == "" {
 		t.Skip()
@@ -158,13 +184,16 @@ func TestShortcutEditorFrames(t *testing.T) {
 					"play": "Ctrl+Alt+K",
 					"mute": "Ctrl+Alt+Shift+X",
 				}
+				a.settings.Shortcuts["like"] = "off"
 				a.keys.bound = map[string]string{
 					"play": "Ctrl+Alt+K", "next": "Ctrl+Alt+Right",
-					"prev": "Ctrl+Alt+Left", "volume-up": "Ctrl+Alt+Up",
-					"volume-down": "Ctrl+Alt+Down", "like": "Ctrl+Alt+V",
-					"show": "Ctrl+Alt+M",
+					"prev": "Ctrl+Alt+Left", "desk": "Ctrl+Alt+Shift+D",
 				}
-				a.keys.setup.open = true
+				if !off {
+					a.keys.taken = map[string]bool{"volume-up": true, "volume-down": true, "show": true}
+					a.keys.holder = "另一个 Cloudy"
+				}
+				a.openSettingsAt(settingsSystem)
 				tt := ui.NewTester(a.view, size.w, size.h)
 				tt.SetDark(dark)
 				tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -236,11 +265,11 @@ func TestShortcutTurnedOff(t *testing.T) {
 	if key := a.keys.bound[act.id]; key != "" {
 		t.Fatalf("turned off, %s still has %s", act.id, key)
 	}
-	if a.keys.taken != 0 {
+	if len(a.keys.taken) != 0 {
 		t.Fatalf("a shortcut turned off counts as taken by another app")
 	}
-	if got := a.shortcutDisplay(act); got != "已禁用" {
-		t.Fatalf("shows %q", got)
+	if got, _ := a.shortcutShown(act); got != act.keys[0] {
+		t.Fatalf("turned off, its row shows %q, not the key it will have", got)
 	}
 	if len(a.keys.bound) == 0 {
 		t.Fatal("the other shortcuts went with it")
@@ -248,6 +277,19 @@ func TestShortcutTurnedOff(t *testing.T) {
 	a.setShortcutOff(act, false)
 	if key := a.keys.bound[act.id]; key != act.keys[0] {
 		t.Fatalf("on again, %s has %q, not its default", act.id, key)
+	}
+	// One chosen is kept while it is off, and back on again.
+	a.settings.Shortcuts[act.id] = "Ctrl+Alt+K"
+	a.setShortcutOff(act, true)
+	if got := a.settings.Shortcuts[act.id]; got != "off:Ctrl+Alt+K" {
+		t.Fatalf("turned off, saved %q", got)
+	}
+	if a.keys.bound[act.id] != "" {
+		t.Fatal("turned off, its key is still held")
+	}
+	a.setShortcutOff(act, false)
+	if key := a.keys.bound[act.id]; key != "Ctrl+Alt+K" {
+		t.Fatalf("on again, %s has %q, not the key chosen", act.id, key)
 	}
 }
 

@@ -104,6 +104,11 @@ func (a *app) deskLines() (main deskMain, next string) {
 	l := &lines[cur]
 	s := &a.settings
 	main = deskMain{text: l.Text, words: l.Words, size: 32 * scale, at: l.At, end: l.End}
+	if !l.Timed {
+		// Its words share its time evenly (SpreadWords), not where they are
+		// sung: it lights whole, as in Now Playing (npLine).
+		main.words = nil
+	}
 	var subs []string
 	if s.DeskTrans && l.Translation != "" {
 		subs = append(subs, l.Translation)
@@ -419,10 +424,7 @@ func (a *app) deskFamily() string {
 	if a.settings.DeskFont != "" {
 		return familyOf(a.settings.DeskFont)
 	}
-	if a.settings.LyricFont != "" {
-		return a.lyricFamily()
-	}
-	return a.fontFamily()
+	return a.lyricFamily()
 }
 
 // deskInk is the color of a word of the line large on the desktop, or of
@@ -491,17 +493,47 @@ func (a *app) paintDeskGlyphs(p *ui.Painter, m deskMain, look deskLook, pos time
 	}
 	width := max(1.1, m.size*0.055)
 	color := a.deskInk(look, nil, pos)
-	paint := func() {
+	_, h := ink.Size()
+	edged := func() {
 		if edge != nil {
 			for i := range 8 {
 				turn := float64(i) * math.Pi / 4
 				p.TextLayout(edge, ox+width*float32(math.Cos(turn)), oy+width*float32(math.Sin(turn)), look.edge)
 			}
 		}
-		p.TextLayout(ink, ox, oy, color)
+	}
+	paintIn := func(ink *ui.TextLayout, color ui.Color) { p.TextLayout(ink, ox, oy, color) }
+	paint := func() { edged(); paintIn(ink, color) }
+	if len(m.words) > 0 && a.settings.DeskWords {
+		// Lit as far as it is sung, as the lyrics' window cuts it
+		// (deskSwept): not lit, and over it lit up to the singing, its
+		// edge in steps.
+		plain := a.deskShape(m, look, pos, false)
+		at, feather := a.deskSweepX(m.words, ui.Font{Family: a.deskFamily(), Size: m.size, Weight: 800}, pos)
+		paint = func() {
+			edged()
+			paintIn(plain, look.unsung)
+			if at < 0 {
+				return
+			}
+			cut := func(x0, x1, lit float32) {
+				if x1 <= x0 {
+					return
+				}
+				p.Clip(ui.Rect{X: ox + x0, Y: oy - m.size, W: x1 - x0, H: h + 2*m.size}, 0, func() {
+					paintIn(plain, look.unsung.Mix(look.sung, lit))
+				})
+			}
+			from := at - feather/2
+			cut(-m.size, from, 1)
+			step := feather / deskSweepBands
+			for k := range deskSweepBands {
+				x0 := from + step*float32(k)
+				cut(x0, x0+step, 1-(float32(k)+0.5)/deskSweepBands)
+			}
+		}
 	}
 	glyphs := deskGlyphs(ink, m)
-	_, h := ink.Size()
 	for i, g := range glyphs {
 		k, turn := way(i, g)
 		cx, cy := ox+g.X+g.W/2, oy+h/2

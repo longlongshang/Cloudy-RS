@@ -42,6 +42,8 @@ type pageImageState struct {
 	failed  bool
 	bmp     *ui.Bitmap
 	w, h    int
+	tone    ui.Color // its color on the whole, for the home page's calendar
+	show    float32  // how much of it shows, as it fades in and out
 }
 
 // pageImageShowOf is how much of the picture shows through its veil.
@@ -87,6 +89,10 @@ func (a *app) loadPageImage() {
 	g.loading = time.Now()
 	go func() {
 		img, err := readPageImage(path, blur)
+		var tone ui.Color
+		if err == nil {
+			tone = meanColor(img)
+		}
 		a.post(func() {
 			g.loading = time.Time{}
 			g.path, g.blur, g.failed = path, blur, err != nil
@@ -96,7 +102,7 @@ func (a *app) loadPageImage() {
 				return
 			}
 			b := img.Bounds()
-			g.bmp, g.w, g.h = ui.NewBitmap(img), b.Dx(), b.Dy()
+			g.bmp, g.w, g.h, g.tone = ui.NewBitmap(img), b.Dx(), b.Dy(), tone
 		})
 	}()
 }
@@ -199,6 +205,7 @@ func (a *app) imagePageBackdrop(page ui.Element) {
 	}
 	// It comes in as it loads, and goes out as another comes.
 	show = page.AnimateTo("page-image", show, ui.Animation{Duration: backdropFade})
+	g.show = show
 	if g == &a.pageImgOut && (show < 0.005 || a.motion == motionOff) {
 		a.pageImgOut = pageImageState{}
 	}

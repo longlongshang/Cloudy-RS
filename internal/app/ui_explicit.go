@@ -12,3 +12,13 @@ func explicitBadge(c *ui.Context, ink, under ui.Color, size float32) ui.Element 
 		ui.Text(c, "E").FontSize(size * 0.72).FontWeight(800).TextColor(under).SingleLine()
 	})
 }
+
+// originalBadge marks the song a search's covers are of, put first among
+// its songs (#484). Outlined, as VIP is, in the muted ink: a fact, not a
+// warning.
+func originalBadge(c *ui.Context, ink ui.Color) ui.Element {
+	return ui.Box(c.Key("original-song")).Shrink(0).Padding(0, 4).Radius(3).Border(1, ink.Alpha(0.5)).
+		Label("原唱").Tooltip("搜到的翻唱大多翻自这首").Children(func() {
+		ui.Text(c, "原唱").FontSize(9).FontWeight(800).TextColor(ink).SingleLine()
+	})
+}

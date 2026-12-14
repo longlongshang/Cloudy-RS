@@ -25,19 +25,19 @@ func (a *app) dislikeKind(tr *netease.Track) (label string, do func()) {
 	return "", nil
 }
 
-// dislikeButton is, by the heart in Now Playing, not liking the song: on
-// the FM, and for the day's songs (viewers, 1.3.1: only the FM's own page
-// had it).
-func (a *app) dislikeButton(c *ui.Context, tr *netease.Track, size float32, color ui.Color) {
-	label, do := a.dislikeKind(tr)
-	if do == nil {
+// npAddButton is, by the heart in Now Playing, 添加到歌单 for the song
+// playing (#403): where 不感兴趣 stood for the FM and the day's songs, which
+// the song's menu keeps.
+func (a *app) npAddButton(c *ui.Context, tr *netease.Track, size float32, color ui.Color) {
+	if tr == nil || tr.ProgramID != 0 || tr.ID <= 0 {
 		return
 	}
 	// In a slot as wide as the heart's and the comments', which it stands
-	// between, at the same steps.
-	ui.Box(c.Key("dislike-slot")).Width(countSlot(size, true)).Shrink(0).Children(func() {
-		if iconButton(c.Key("dislike"), iconTrash, size*0.9, color, label).Size(size+16, size+16).Clicked() {
-			do()
+	// by, at the same steps.
+	ui.Box(c.Key("add-slot")).Width(countSlot(size, true)).Shrink(0).Children(func() {
+		b := iconButton(c.Key("add-to-playlist"), iconBarAdd, size, color, "添加到歌单").Size(size+16, size+16)
+		if b.Clicked() {
+			a.addToPlaylistMenu(b, tr)
 		}
 	})
 }

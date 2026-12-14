@@ -121,6 +121,72 @@ func TestSupportSeats(t *testing.T) {
 	}
 }
 
+// Halls of a hundred: rows and seats count inside a hall, and a hall keeps
+// only its own.
+func TestSupportHalls(t *testing.T) {
+	for _, c := range []struct{ no, hall, row, seat int }{
+		{1, 1, 1, 1}, {100, 1, 4, 25}, {101, 2, 1, 1}, {108, 2, 1, 8}, {126, 2, 2, 1}, {200, 2, 4, 25}, {201, 3, 1, 1},
+	} {
+		r, s := seatPlace(c.no)
+		if h := supportHall(c.no); h != c.hall || r != c.row || s != c.seat {
+			t.Errorf("seat %d: hall %d, row %d seat %d", c.no, h, r, s)
+		}
+	}
+	if hallFirst(2) != 101 || hallRange(2) != "No.101 – 200" || hallName(1) != "第一厅" || hallName(2) != "第二厅" || hallName(12) != "第 12 厅" {
+		t.Error("hall names or numbers")
+	}
+	var seated []supporter
+	for i := 1; i <= 105; i++ {
+		seated = append(seated, supporter{No: i, Name: fmt.Sprint(i)})
+	}
+	if n1, n2, n3 := len(inHall(seated, 1)), len(inHall(seated, 2)), len(inHall(seated, 3)); n1 != 100 || n2 != 5 || n3 != 0 {
+		t.Errorf("halls hold %d %d %d", n1, n2, n3)
+	}
+}
+
+// Past a hundred, the page shows the second hall, the first put away as a
+// strip that opens it in the whole wall, where a switch goes between them.
+func TestSupportWallSecondHall(t *testing.T) {
+	a := newTestApp()
+	var sup []supporter
+	for i := 1; i <= 105; i++ {
+		sup = append(sup, supporter{Name: fmt.Sprint("友", i), No: i})
+	}
+	a.support = supportState{read: true, fetched: true, page: true, data: supportData{Supporters: sup}}
+	a.settings = defaultSettings()
+	a.settings.WallHall = 1
+	a.settingsView.open, a.settingsView.tab = true, settingsAbout
+	tt := ui.NewTester(a.view, 1180, 820)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	a.settingsView.scroll[settingsAbout].Y = 1000
+	tt.Advance(time.Second)
+	tt.Frame()
+	tt.Frame()
+	if a.settings.WallHall != 2 {
+		t.Errorf("the page saw hall %d", a.settings.WallHall)
+	}
+	if !tt.HasText("首批 100 位支持者") || !tt.HasText("厅") || !tt.HasText("No.101 – 200") || !tt.HasText("105") || tt.HasText("012") || !tt.HasText("106") {
+		t.Fatal("no strip of the first hall, or not the second hall's names and next seat")
+	}
+	if err := tt.Click("首批 100 位支持者，第一厅 · No.001 – 100 · 已满座"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !a.support.all || a.support.hall != 1 || !tt.HasText("已满座") || !tt.HasText("012") {
+		t.Fatal("the strip does not open the first hall")
+	}
+	if err := tt.Click("第二厅 · 5 / 100"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.support.hall != 2 || !tt.HasText("103") || tt.HasText("012") {
+		t.Error("the switch does not go to the second hall")
+	}
+}
+
 // A name cut short in its row shows whole when the row is clicked; past
 // twelve names, 查看全部 shows them all.
 func TestSupportWallNames(t *testing.T) {

@@ -270,3 +270,28 @@ func TestSocialFrames(t *testing.T) {
 		}
 	}
 }
+
+// Shared by none, the share button is its icon alone, round; shared, it
+// says how many, as the comments do.
+func TestShareIsAnIcon(t *testing.T) {
+	a := newTestApp()
+	n := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Children(func() {
+			a.sharePill(c, "歌单", "喜欢的音乐", "https://music.163.com/playlist?id=1", n, headFit{pad: 18, gap: 10})
+		})
+	}, 600, 200)
+	tt.Frame()
+	// Its name is the button's label, not a text of its own.
+	if got := tt.Texts(); len(got) != 1 {
+		t.Errorf("the share button shows %q", got)
+	}
+	if r, ok := tt.Find("分享"); !ok || r.W != 36 || r.H != 36 {
+		t.Errorf("the share button is %v (found %v), want 36 × 36", r, ok)
+	}
+	n = 1200
+	tt.Frame()
+	if !tt.HasText(count(1200)) {
+		t.Errorf("shared 1200 times, it shows %q", tt.Texts())
+	}
+}

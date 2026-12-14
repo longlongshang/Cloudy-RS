@@ -187,6 +187,8 @@ type automationState struct {
 	Output *automationOutput `json:"output,omitempty"`
 	// Together is the 一起听 room the listener is in, if any.
 	Together *automationTogether `json:"together,omitempty"`
+	// Transition is how the last smart transition was planned, in words.
+	Transition string `json:"transition,omitempty"`
 }
 
 // automationTogether is a 一起听 room as app_state shows it.
@@ -494,7 +496,7 @@ func (a *app) automationState() automationState {
 		SongRecognition: a.songRecognition.open, Recognizing: a.songRecognition.cancel != nil,
 		Playing: a.pl.Playing(), Loading: a.pl.Loading(), Ready: a.pl.Ready(),
 		PositionMS: a.pl.Position().Milliseconds(), DurationMS: a.pl.Duration().Milliseconds(),
-		Volume: a.volume, PlaybackError: a.pl.Err(), QueueCount: len(queue), Queue: make([]automationTrack, 0, min(len(queue), 100)),
+		Volume: a.volume, PlaybackError: a.pl.Err(), Transition: a.pl.LastJoin(), QueueCount: len(queue), Queue: make([]automationTrack, 0, min(len(queue), 100)),
 	}
 	if a.profile != nil {
 		out.User, out.UserID = a.profile.Nickname, a.profile.UserID

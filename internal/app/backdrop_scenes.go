@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"math/rand/v2"
 	"sync"
 
@@ -90,6 +91,8 @@ var C vec4
 // aperture, brighter toward the lamp, drifting up and swaying, each
 // breathing in its own time.
 const bokehSource = sceneHead + sceneNoise + `
+var Lights [28]vec4
+
 func Fragment(dst vec4, pos vec2) vec4 {
 	size := rectSize()
 	uv := pos / size
@@ -110,10 +113,12 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	c += mix(A.rgb, B.rgb, 0.4) * haze * (0.05 + 0.11*glow) * (0.9 + 0.2*Bass)
 	for i := 0; i < 28; i++ {
 		n := float(i)
-		h1 := hash1(n*4.0 + 0.3)
-		h2 := hash1(n*4.0 + 1.1)
-		h3 := hash1(n*4.0 + 2.7)
-		h4 := hash1(n*4.0 + 3.9)
+		// What makes each light its own, worked out on the CPU
+		// (bokehLights): the hash, of a sine, comes out otherwise on
+		// another GPU or in software, and a frame drawn there put every
+		// light elsewhere for a moment (#470).
+		l := Lights[i]
+		h1, h2, h3, h4 := l.x, l.y, l.z, l.w
 		// Three close to the lens, fifteen far, ten between.
 		huge := 1.0 - step(2.5, n)
 		near := step(17.5, n)
@@ -476,6 +481,11 @@ type backdropScene struct {
 	// silk says it is the silk (backdrop_silk.go), which takes the
 	// cover's colors and the pointer besides.
 	silk bool
+	// latent says it is 隐现 (backdrop_latent.go), which takes the cover's
+	// colors and the music in its own way, and paints in two passes.
+	latent bool
+	// lights is what its shader takes as Lights, if it takes any.
+	lights func() []float32
 }
 
 var starsOverShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(starsOverSource) })
@@ -486,7 +496,10 @@ var backdropScenes = []backdropScene{
 	{id: "", label: "烟雾"},
 	// Second, beside the fog (the user, 1.3.7-test.6).
 	{id: "silk", label: "丝绸", shader: silkShader, silk: true},
+	// Beside the silk, the other in the cover's own colors (#437).
+	{id: "latent", label: "隐现", shader: latentShader, latent: true},
 	{id: "bokeh", label: "光斑", shader: sync.OnceValue(func() *shader.Shader { return shader.MustCompile(bokehSource) }),
+		lights: sync.OnceValue(bokehLights),
 		colors: func(h, s float64) (deep, a, b, c ui.Color) {
 			return hsvColor(h, s, 0.19), hsvColor(h, s*0.85, 0.95), hsvColor(turnHue(h, 14), s*0.6, 0.95), hsvColor(turnHue(h, -10), s*0.25, 1)
 		}},
@@ -531,6 +544,26 @@ func (s *settings) tintOf(id string, tint ui.Color) ui.Color {
 		return own
 	}
 	return tint
+}
+
+// bokehLights returns the four numbers of each of the bokeh's 28 lights,
+// from 0 to 1, as its shader takes them (Lights): the hash its shader
+// had, worked out here, the same whatever draws the frame.
+func bokehLights() []float32 {
+	hash1 := func(n float64) float32 {
+		x, y := n*1.37, 17-n*0.61
+		_, f := math.Modf(math.Sin(x*127.1+y*311.7) * 43758.5453)
+		if f < 0 {
+			f++
+		}
+		return float32(f)
+	}
+	out := make([]float32, 0, 4*28)
+	for i := range 28 {
+		n := float64(i) * 4
+		out = append(out, hash1(n+0.3), hash1(n+1.1), hash1(n+2.7), hash1(n+3.9))
+	}
+	return out
 }
 
 // backdropSceneOf returns the scene of id, the fog for one unknown.
@@ -596,6 +629,10 @@ func drawSceneDrops(p *ui.Painter, r ui.Rect, style string, tint ui.Color, drift
 		drawSilk(p, r, tint, drift, bass, silk)
 		return
 	}
+	if sc.latent {
+		drawLatent(p, r, tint, latentPicture(drift, bass, defaultLatentTune()))
+		return
+	}
 	deep, a, b, c := sceneColors(sc, tint)
 	uniforms := map[string]any{
 		"Time": drift, "Bass": min(bass, 1), "Deep": deep, "A": a, "B": b, "C": c,
@@ -605,6 +642,9 @@ func drawSceneDrops(p *ui.Painter, r ui.Rect, style string, tint ui.Color, drift
 			drops = demoDrops(drift)
 		}
 		uniforms["Drops"] = drops
+	}
+	if sc.lights != nil {
+		uniforms["Lights"] = sc.lights()
 	}
 	if sc.over != nil {
 		// What is afloat on it, whose shadows it has.

@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"log"
 
 	"github.com/egoist/mygo"
 	"golang.org/x/image/vector"
@@ -136,14 +137,19 @@ func (a *app) hasSong() bool {
 	return tr != nil && tr.ID != 0
 }
 
-// readTaskbarDark notes whether the taskbar is dark, which the glyphs take
-// the other color of: the tray's icon knows, else the system's appearance
+// readTaskbarDark notes whether the taskbar is dark, which the glyphs and
+// the tray's icon take the other color of: the tray's icon knows, else the system's appearance
 // says. It is read as the appearance changes, not by every frame.
 func (a *app) readTaskbarDark() {
 	if a.tray != nil {
 		a.thumbDark = a.tray.Dark()
 	} else {
 		a.thumbDark = mygo.Theme.IsDark()
+	}
+	if a.tray != nil {
+		if err := a.tray.SetIcon(trayIcon(a.thumbDark)); err != nil {
+			log.Println("tray icon:", err)
+		}
 	}
 	a.syncThumbs()
 }

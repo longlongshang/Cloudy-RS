@@ -10,10 +10,10 @@ import (
 	"netease-music-mygo/internal/netease"
 )
 
-// 听歌周报: the listener's weeks, Monday to Sunday by NetEase's (Beijing's)
-// clock, from the ledger Cloudy keeps (listen_log.go): this week, the weeks
-// before it, and all of it with NetEase's own figures. The calendar has a
-// page of the week, which opens it.
+// 听歌周报: the listener's weeks, Sunday to Saturday by NetEase's (Beijing's)
+// clock, from the ledger Cloudy keeps (listen_log.go) and NetEase's figures
+// of how long (listen_netease.go): this week, the weeks before it, and all
+// of it. The calendar has a page of the week, which opens it.
 
 // weekState is what the page shows: which of its tabs, and in 往期 which
 // week.
@@ -47,17 +47,18 @@ func weekRange(start time.Time) string {
 	return fmt.Sprintf("%d.%02d – %d.%02d", s.Month(), s.Day(), e.Month(), e.Day())
 }
 
-// weekNumber is the ISO week of the year start is in.
+// weekNumber is the ISO week of the year the week from start is mostly in:
+// that of its Monday, the week starting the Sunday before.
 func weekNumber(start time.Time) int {
-	_, n := start.In(beijing).ISOWeek()
+	_, n := start.In(beijing).AddDate(0, 0, 1).ISOWeek()
 	return n
 }
 
-var weekdays = [7]string{"一", "二", "三", "四", "五", "六", "日"}
+var weekdays = [7]string{"日", "一", "二", "三", "四", "五", "六"}
 
-// weekdayOf is t's day of the week, 0 for Monday, by Beijing's clock.
+// weekdayOf is t's day of the week, 0 for Sunday, by Beijing's clock.
 func weekdayOf(t time.Time) int {
-	return (int(t.In(beijing).Weekday()) + 6) % 7
+	return int(t.In(beijing).Weekday())
 }
 
 // topArtists names the singers of r, the most played first, n of them at
@@ -138,7 +139,8 @@ func (a *app) weekSheet(c *ui.Context, back bool) {
 		a.open(route{page: pageWeek})
 	}, func() {
 		deckLabel(c, iconHistory, label)
-		deckTitle(c, weekLength(r.secs))
+		secs, _, _ := a.weekHeard(r)
+		deckTitle(c, weekLength(secs))
 		line := fmt.Sprintf("听了 %d 首", len(r.songs))
 		if who := topArtists(r, 2); who != "" {
 			line += " · 最常听 " + who
@@ -163,7 +165,8 @@ func (a *app) weekSheet(c *ui.Context, back bool) {
 			if current {
 				today = weekdayOf(now)
 			}
-			weekBars(c, r.days, today)
+			_, days, _ := a.weekHeard(r)
+			weekBars(c, days, today)
 		case inner >= deckSmallMin:
 			a.weekMosaic(c, tracks, hovered, deckSmallCover)
 		}
@@ -418,11 +421,13 @@ func (a *app) thisWeekPage(c *ui.Context, now time.Time) {
 		}
 		a.weekPlayButtons(c, tracks)
 		last := a.report(start.AddDate(0, 0, -7))
-		a.weekFigures(c, r, last.secsUntil(now.AddDate(0, 0, -7)), "比上周同期")
-		a.weekTime(c, r, &last.days, today)
+		secs, days, ne := a.weekHeard(r)
+		_, lastDays, lastNE := a.weekHeard(last)
+		a.weekFigures(c, r, secs, ne, sameSpanChange(r, last, days, lastDays, ne, lastNE, today, now))
+		a.weekTime(c, r, &days, &lastDays, today)
 		a.weekRanks(c, r, tracks)
 		a.weekFacts(c, r, now)
-		a.weekNote(c, "按北京时间算一周（周一到周日），和网易云的日子一致。在 Cloudy 里听的逐次记录，时长按实际听的秒数；手机等其他设备从网易云「最近播放」补记，同一首歌在两次补记之间重复听只算一次。")
+		a.weekNote(c, "按北京时间算一周（周日到周六）。这周在 Cloudy 听的歌都计入了网易云时，时长和每天的分钟数用网易云「听歌足迹」的数字，几分钟后更新；否则按 Cloudy 记下的算。歌曲、歌手、专辑按逐次播放记录，手机等其他设备从网易云补记，满 30 秒才算。")
 		a.weekSection(c, "这周听过的歌", fmt.Sprintf("共 %d 首 · 按播放次数", len(r.songs)))
 	}
 	a.toolRows(c, tracks, true, header)
@@ -466,8 +471,14 @@ func (a *app) pastWeekPage(c *ui.Context, now time.Time) {
 			a.empty(c, "这一周没有听歌记录")
 			return
 		}
-		a.weekFigures(c, r, before.secs, "比前一周")
-		a.weekTime(c, r, &before.days, -1)
+		secs, days, ne := a.weekHeard(r)
+		beforeSecs, beforeDays, beforeNE := a.weekHeard(before)
+		change := ""
+		if d := percentChange(secs, beforeSecs); d != "" && ne == beforeNE {
+			change = "比前一周 " + d
+		}
+		a.weekFigures(c, r, secs, ne, change)
+		a.weekTime(c, r, &days, &beforeDays, -1)
 		a.weekRanks(c, r, tracks)
 		a.weekFacts(c, r, now)
 		a.weekSection(c, "这周听过的歌", fmt.Sprintf("共 %d 首 · 按播放次数", len(r.songs)))
@@ -480,26 +491,28 @@ func (a *app) weekStrip(c *ui.Context, weeks []time.Time, pick time.Time) {
 	shown := weeks[max(0, len(weeks)-12):]
 	most := 1
 	for _, w := range shown {
-		most = max(most, a.report(w).secs)
+		secs, _, _ := a.weekHeard(a.report(w))
+		most = max(most, secs)
 	}
 	p := a.pal
 	a.weekCard(c.Key("strip")).Margin(0, 0, 16, 0).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.End).Height(118).Children(func() {
 			for _, w := range shown {
 				r := a.report(w)
+				secs, _, _ := a.weekHeard(r)
 				on := w.Equal(pick)
 				b := ui.ButtonBase(c.Key(w.Unix())).Column().Grow(1).Basis(0).MinWidth(0).MaxWidth(64).Height(118).Justify(ui.End).AlignItems(ui.Stretch).Gap(5).
-					Label(weekRange(w) + " · " + weekLength(r.secs))
+					Label(weekRange(w) + " · " + weekLength(secs))
 				hovered := b.Hovered()
 				b.Children(func() {
-					ui.Text(c, fmt.Sprintf("%.1f", float32(r.secs)/3600)).FontSize(10.5).FontFeatures("tnum").TextColor(p.muted).TextAlign(ui.Center).SingleLine()
+					ui.Text(c, fmt.Sprintf("%.1f", float32(secs)/3600)).FontSize(10.5).FontFeatures("tnum").TextColor(p.muted).TextAlign(ui.Center).SingleLine()
 					fill := p.accent.Alpha(0.45)
 					if on {
 						fill = p.accent
 					} else if hovered {
 						fill = p.accent.Alpha(0.65)
 					}
-					bar := ui.Box(c).FillWidth().Height(max(4, 80*float32(r.secs)/float32(most))).Radius(8).Background(fill)
+					bar := ui.Box(c).FillWidth().Height(max(4, 80*float32(secs)/float32(most))).Radius(8).Background(fill)
 					if r.partial {
 						bar.Background(fill.Alpha(0.25)).Border(1, fill).BorderStyle(ui.BorderDashed)
 					}
@@ -566,17 +579,42 @@ func (a *app) weekPicker(c *ui.Context, weeks []time.Time, pick time.Time, r *we
 	})
 }
 
+// sameSpanChange says how this week compares with the same part of the one
+// before, or "" when it cannot: nothing to compare with, or one week's
+// figures NetEase's and the other's the ledger's. NetEase gives whole days,
+// so with its figures the same part is the days up to yesterday.
+func sameSpanChange(r, last *weekReport, days, lastDays [7]int, ne, lastNE bool, today int, now time.Time) string {
+	if ne != lastNE {
+		return ""
+	}
+	cur, before, label := r.secs, last.secsUntil(now.AddDate(0, 0, -7)), "比上周同期 "
+	if ne {
+		cur, before = 0, 0
+		for i := range today {
+			cur += days[i]
+			before += lastDays[i]
+		}
+	}
+	if d := percentChange(cur, before); d != "" {
+		return label + d
+	}
+	return ""
+}
+
 // weekFigures is the week's four figures: how long, how many songs, how
-// many new and where they were played. before is how long was listened to
-// to compare with, said as compared.
-func (a *app) weekFigures(c *ui.Context, r *weekReport, before int, compared string) {
+// many new and where they were played. secs is how long, ne whether that is
+// NetEase's figure, and change how it compares, if it can.
+func (a *app) weekFigures(c *ui.Context, r *weekReport, secs int, ne bool, change string) {
 	p := a.pal
 	a.weekGrid(c, "figures", 200, 4, func() {
 		note := "按实际听的秒数"
-		if d := percentChange(r.secs, before); d != "" {
-			note += " · " + compared + " " + d
+		if ne {
+			note = "网易云"
 		}
-		a.weekTile(c, "time", "听歌时长", weekLength(r.secs), note, nil)
+		if change != "" {
+			note += " · " + change
+		}
+		a.weekTile(c, "time", "听歌时长", weekLength(secs), note, nil)
 		a.weekTile(c, "songs", "听过的歌", fmt.Sprintf("%d 首", len(r.songs)), fmt.Sprintf("%d 位歌手 · 共播放 %d 次", len(r.artists), r.count), nil)
 		if r.freshKnown {
 			a.weekTile(c, "fresh", "新发现", fmt.Sprintf("%d 首", r.fresh), "这周第一次听到的歌", nil)
@@ -614,7 +652,7 @@ func (a *app) weekFigures(c *ui.Context, r *weekReport, before int, compared str
 // weekTime is how long each day was listened to, beside the week before's
 // and, today being in the week (not -1), with the days to come flat; and
 // the hours of the day the plays started at.
-func (a *app) weekTime(c *ui.Context, r *weekReport, last *[7]int, today int) {
+func (a *app) weekTime(c *ui.Context, r *weekReport, days, last *[7]int, today int) {
 	p := a.pal
 	a.weekGrid(c, "when", 380, 2, func() {
 		a.weekCard(c.Key("days")).Children(func() {
@@ -627,15 +665,15 @@ func (a *app) weekTime(c *ui.Context, r *weekReport, last *[7]int, today int) {
 			})
 			most := 1
 			for i := range 7 {
-				most = max(most, r.days[i], last[i])
+				most = max(most, days[i], last[i])
 			}
 			const tall = 120
 			ui.Row(c).Height(tall + 18).Gap(6).AlignItems(ui.End).Children(func() {
 				for i := range 7 {
 					ui.Column(c.Key(i)).Grow(1).Basis(0).Height(tall + 18).Justify(ui.End).AlignItems(ui.Center).Gap(4).
-						Tooltip(fmt.Sprintf("周%s · %s", weekdays[i], weekLength(r.days[i]))).Children(func() {
-						if r.days[i] > 0 {
-							ui.Text(c, fmt.Sprint(r.days[i]/60)).FontSize(10.5).FontFeatures("tnum").TextColor(p.muted)
+						Tooltip(fmt.Sprintf("周%s · %s", weekdays[i], weekLength(days[i]))).Children(func() {
+						if days[i] > 0 {
+							ui.Text(c, fmt.Sprint(days[i]/60)).FontSize(10.5).FontFeatures("tnum").TextColor(p.muted)
 						}
 						ui.Row(c).Gap(3).AlignItems(ui.End).Height(tall).Children(func() {
 							ui.Box(c).Width(8).Height(max(2, tall*float32(last[i])/float32(most))).Radius(3).Background(p.text.Alpha(0.14))
@@ -647,7 +685,7 @@ func (a *app) weekTime(c *ui.Context, r *weekReport, last *[7]int, today int) {
 							if i == today {
 								fill = p.accent
 							}
-							ui.Box(c).Width(14).Height(max(2, tall*float32(r.days[i])/float32(most))).Radius(4).Background(fill)
+							ui.Box(c).Width(14).Height(max(2, tall*float32(days[i])/float32(most))).Radius(4).Background(fill)
 						})
 					})
 				}
@@ -831,7 +869,7 @@ func (a *app) weekFacts(c *ui.Context, r *weekReport, now time.Time) {
 	a.weekGrid(c, "facts", 220, 4, func() {
 		if r.late != nil {
 			t := r.late.at().In(time.Local)
-			a.weekFact(c, "late", iconMoonStar, "最晚的一次", fmt.Sprintf("周%s %02d:%02d", weekdays[(int(t.Weekday())+6)%7], t.Hour(), t.Minute()), "还在听《"+r.late.Track.Name+"》")
+			a.weekFact(c, "late", iconMoonStar, "最晚的一次", fmt.Sprintf("周%s %02d:%02d", weekdays[weekdayOf(t)], t.Hour(), t.Minute()), "还在听《"+r.late.Track.Name+"》")
 		}
 		if r.loop.Plays >= 2 {
 			a.weekFact(c, "loop", iconRepeat, "一天里循环最多", r.loop.Track.Name, fmt.Sprintf("周%s听了 %d 次", weekdays[weekdayOf(r.loopDay)], r.loop.Plays))
@@ -901,7 +939,7 @@ func (a *app) allListenPage(c *ui.Context, now time.Time) {
 		a.allFigures(c, l, days, now)
 		a.allCalendar(c, days, l.since, now)
 		a.allRanks(c, l, tracks)
-		a.weekNote(c, "「累计听过」和「历史最常听」来自网易云账号，含手机上听的；网易云会在第二天剔除 Cloudy 上报的播放，所以这两项基本不含在 Cloudy 里听的。时长、天数和日历是 Cloudy 自己记下的。")
+		a.weekNote(c, "「累计听过」和「历史最常听」来自网易云账号，含手机上听的；在 Cloudy 里听的，打开「计入网易云听歌记录」后才算进去。时长、天数和日历是 Cloudy 自己记下的。")
 		if len(tracks) > 0 {
 			a.weekSection(c, "历史最常听的歌", fmt.Sprintf("网易云「所有时间」排行 · %d 首", len(tracks)))
 		}
@@ -1028,7 +1066,7 @@ func (a *app) allCalendar(c *ui.Context, days map[int64]int, since int64, now ti
 				})
 			}
 		})
-		ui.Text(c, "最近 26 周，一列一周，从上到下是周一到周日（北京时间）。").FontSize(11.5).TextColor(p.muted)
+		ui.Text(c, "最近 26 周，一列一周，从上到下是周日到周六（北京时间）。").FontSize(11.5).TextColor(p.muted)
 	})
 }
 

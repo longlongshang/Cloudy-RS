@@ -28,7 +28,18 @@ func updateChannels() []channelChoice {
 
 // previewsHere reports whether previews are made for this system; tests
 // swap it. Elsewhere there is no channel to choose.
-var previewsHere = runtime.GOOS == "windows"
+var previewsHere = previewsOn(runtime.GOOS)
+
+// previewsOn reports whether preview.yml builds previews for goos: the
+// systems releases are made for, since 1.5.0-preview.2 (Windows alone
+// before it).
+func previewsOn(goos string) bool {
+	switch goos {
+	case "windows", "darwin", "linux":
+		return true
+	}
+	return false
+}
 
 // updatesEnabled reports whether this copy can update itself; tests swap it.
 var updatesEnabled = func() bool {

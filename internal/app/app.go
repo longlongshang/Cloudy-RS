@@ -49,6 +49,10 @@ type route struct {
 // app is the state both windows show. Everything in it is read and changed
 // on the main thread: by the views, and by goroutines through post.
 type app struct {
+	// scrobbleStart is the song whose start NetEase was told, for its end
+	// to follow (scrobble.go); zero when none.
+	scrobbleStart netease.ScrobblePlay
+
 	savingCover bool // a cover fetch or save dialog is already in progress
 
 	// automation is the socket tools on this computer operate the app
@@ -146,6 +150,7 @@ type app struct {
 	tracksLeaving  bool                   // songs are leaving the list of songs
 	seen           map[string]*keyedSeen  // what keyed lists showed last (list_leave.go)
 	chorus         chorusState            // where songs' choruses are (chorus.go)
+	cadenza        cadenzaState           // 心象's layouts and choruses (ui_stage_cadenza.go)
 	toast          string                 // a message to show once
 	toastAs        string                 // what the toast says the state of, to take the place of the last
 	picked         pickedUp               // the song a login picked up, waiting to play
@@ -237,19 +242,38 @@ type app struct {
 	lyricWheel   float32   // the wheel over a lyric value, short of a step
 	lyricWheelAt time.Time // when it last turned, its value not kept yet
 	lyricAt      int
+	lyricDots    lyricDots // the dots through a break in the lyrics (#428)
 	lyricTrack   int64
-	queueList    ui.ListState
-	queueAt      int             // the row of the queue pane last scrolled to, -1 while it is hidden
-	more         moreState       // what 1.2.13's additions keep (more_state.go)
-	loginKnown   *bool           // whether the app starts at login, once asked
-	sideDragging bool            // the sidebar's edge is being dragged
-	shownTracks  []netease.Track // the songs the page lists now, for choosing among them
-	recent       recentState     // the songs played on this computer
-	cloud        cloudState      // the listener's music cloud drive
-	up           uploadState     // the songs going up to the cloud drive
-	outputList   outputList      // the audio outputs, as last listed
-	comments     commentState
-	tabCount     rollState // the count on the comments' tab, as it rolls
+	// lyricClock follows where the music is as the line sung is lit, and
+	// sweepLaid are the lines lit so laid out to be, the latest first:
+	// Now Playing's and the desktop lyrics' (lyric_sweep.go); deskClock
+	// is lyricClock for the desktop lyrics, whose frames come at times
+	// of their own.
+	lyricClock lyricClock
+	// chisu is the page 尺素 last laid out, and chisuCam its camera.
+	chisu    *chisuPage
+	chisuCam chisuCam
+	// scene is what 换景 keeps between frames.
+	scene     sceneState
+	sweepLaid [4]*sweepLayout
+	deskClock lyricClock
+	// deskLit is how many characters of the line sung standing on the
+	// desktop have been sung, while it is laid out, or -1 (deskColumn).
+	deskLit float32
+	// sweepPosFixed is where the music is, for lyricNow, in tests without a player.
+	sweepPosFixed time.Duration
+	queueList     ui.ListState
+	queueAt       int             // the row of the queue pane last scrolled to, -1 while it is hidden
+	more          moreState       // what 1.2.13's additions keep (more_state.go)
+	loginKnown    *bool           // whether the app starts at login, once asked
+	sideDragging  bool            // the sidebar's edge is being dragged
+	shownTracks   []netease.Track // the songs the page lists now, for choosing among them
+	recent        recentState     // the songs played on this computer
+	cloud         cloudState      // the listener's music cloud drive
+	up            uploadState     // the songs going up to the cloud drive
+	outputList    outputList      // the audio outputs, as last listed
+	comments      commentState
+	tabCount      rollState // the count on the comments' tab, as it rolls
 
 	fmMode        int // the FM mode chosen, in fmModes
 	fmCoversState fmCoverStack
@@ -292,6 +316,8 @@ type app struct {
 	deskWin, miniWin      *mygo.Window       // the windows that float, once opened
 	splashed              bool               // the record has come in, as the app started
 	splashAt              time.Time          // when it started to
+	appIconKey            string             // which icon the taskbar or Dock was given (syncAppIcon)
+	customIconAt          time.Time          // when the listener's own icon was last chosen, to read it again
 	miniScrub             scrubState         // the progress of the mini window
 	morph                 floatMorph         // the player on its way to or from it
 	deskBtn               ui.Rect            // the player bar's button of the desktop lyrics, while it shows
@@ -335,21 +361,23 @@ type app struct {
 	wallState             wallState    // the wall of the queue's covers, as it is dragged
 	quiet                 quietState   // the quiet parts of the song playing, for its hot comments
 	captions              captionState // the episode playing's captions, and the model that writes them
+	automix               automixState // the models of smart transitions, and the helper running them
 	sig                   playerSig
 	quitting              bool
 
 	settings     settings
-	settingsView settingsView    // the settings panel
-	shownLines   shownCache      // the lyrics shown, without credits if hidden
-	update       updateState     // the update pane, and the update it found
-	channel      channelAsk      // which channel updates come from, asked once
-	whatsNew     whatsNewState   // what the version updated to brought, said once
-	support      supportState    // the support page (支持 Cloudy), under 关于
-	cacheUsed    int64           // the bytes the song cache takes, -1 until measured
-	otherUsed    int64           // and the pictures' (art_disk.go)
-	updates      bool            // the app offers its update settings
-	fontList     []uiFont        // the fonts on offer here (fontChoices)
-	fontsLoaded  map[string]bool // the fonts of files registered, by id (loadFont)
+	settingsView settingsView     // the settings panel
+	shownLines   shownCache       // the lyrics shown, without credits if hidden
+	update       updateState      // the update pane, and the update it found
+	channel      channelAsk       // which channel updates come from, asked once
+	whatsNew     whatsNewState    // what the version updated to brought, said once
+	groupNotice  groupNoticeState // the QQ group, said once after an update
+	support      supportState     // the support page (支持 Cloudy), under 关于
+	cacheUsed    int64            // the bytes the song cache takes, -1 until measured
+	otherUsed    int64            // and the pictures' (art_disk.go)
+	updates      bool             // the app offers its update settings
+	fontList     []uiFont         // the fonts on offer here (fontChoices)
+	fontsLoaded  map[string]bool  // the fonts of files registered, by id (loadFont)
 
 	// The songs saved to disk, the ones on their way there, and where both
 	// are kept.
@@ -525,14 +553,20 @@ func Run() error {
 		a.useOwnCovers()
 		a.pl.Normalize = func() bool { return a.settings.Normalize }
 		a.pl.Crossfade = a.togetherCrossfade
+		a.pl.Smart = a.togetherSmart
+		a.pl.BuildUp = func() bool { return a.settings.BuildUp }
+		a.useAutomix()
 		a.pl.Cache = newSongCache(a.settings.CacheFolder, a.settings.CacheMB)
 		a.pl.Loud = openLoudness()
+		a.pl.Curves = openCurves()
+		// 换景 sets each part of a song by how loud it is.
+		a.pl.WantCurve = func() bool { return a.settings.StageStyle == "scene" }
 		go player.DropStreamSpools()
 		a.pl.LocalFile = a.localFileFor
 		a.noteDownloadsAtStart()
 		a.pl.Listened = func(t netease.Track, played time.Duration, ended bool) {
-			a.listened(t, played, ended)
-			a.keepListened(t, played, ended, time.Now())
+			told := a.listened(t, played, ended)
+			a.keepListened(t, played, ended, told, time.Now())
 			a.remember(t, played, ended)
 			if ended {
 				a.together.natural = true
@@ -553,6 +587,7 @@ func Run() error {
 			a.syncThumbs()
 			a.syncPresence()
 			a.togetherNoteLocal()
+			a.scrobbleStarted()
 			// 暂停后的桌面歌词已停止定时刷新，恢复播放时需唤醒其他窗口。
 			a.redraw()
 		}
@@ -646,6 +681,9 @@ func Run() error {
 		// A version that came out since the app last ran shows soon after
 		// it opens, and one a day after that, if the listener asks for it.
 		a.noteVersion(mygo.App.Version())
+		// A window restored in full screen (by a run that ended in it) is
+		// known to be, so that F11 takes it out.
+		a.npFull = a.win.IsFullScreen()
 		a.autoCheckUpdates()
 		if shotHook != nil {
 			shotHook(a)
@@ -680,6 +718,9 @@ func Run() error {
 		a.stopAutomation()
 		a.closeSongRecognition()
 		a.closePrivateMessages()
+		// Out of full screen before the window's state is kept, or the
+		// next run opens in it.
+		a.setNpFull(false)
 		a.quitting = true
 		keep()
 	})

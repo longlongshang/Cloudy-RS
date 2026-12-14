@@ -6,9 +6,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Now Playing can take the whole screen, the taskbar too: F11 or the
-// button at its top right go in and out, as Escape goes out. Full screen
-// belongs to Now Playing: closing it, or hiding the window, leaves it.
+// The window can take the whole screen, the taskbar too: F11, from any
+// page, or the button at Now Playing's top right go in and out, as Escape
+// goes out. Hiding the window or quitting leaves it, so that it never
+// comes back covering the screen.
 
 var (
 	iconFullScreen = strokeIcon(`<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/>`)
@@ -69,7 +70,8 @@ func (a *app) fullScreenButton(c *ui.Context, shown bool) {
 		gear := iconButton(c.Key("np-settings"), iconSettings, 18, white.Alpha(0.7), "设置")
 		if gear.Clicked() {
 			a.growFrom("settings", gear, 14)
-			a.openSettingsAt(npSettingsFor(a.npPane))
+			a.openSettingsAt(a.npSettingsAt())
+			a.settingsView.fromNp = true
 		}
 	})
 	if hint {
@@ -92,6 +94,38 @@ const (
 
 // npSettingsFor is the page of the settings Now Playing's gear opens on
 // pane: the lyrics' for the lyrics and the stage, else Now Playing's own.
+// npSettingsAt is where Now Playing's gear opens the settings: at 播放页
+// or 歌词, whichever the listener last looked at from there, for one who
+// comes to change how it looks not to go past the lyrics each time; at
+// first, those of the tab showing.
+func (a *app) npSettingsAt() settingsCategory {
+	switch a.settings.NpGear {
+	case "nowPlaying":
+		return settingsNowPlaying
+	case "lyrics":
+		return settingsLyrics
+	}
+	return npSettingsFor(a.npPane)
+}
+
+// keepNpGear keeps tab, chosen in the settings Now Playing's gear opened,
+// as where the gear opens them next, if it is 播放页 or 歌词.
+func (a *app) keepNpGear(tab settingsCategory) {
+	if !a.settingsView.fromNp {
+		return
+	}
+	was := a.settings.NpGear
+	switch tab {
+	case settingsNowPlaying:
+		a.settings.NpGear = "nowPlaying"
+	case settingsLyrics:
+		a.settings.NpGear = "lyrics"
+	}
+	if a.settings.NpGear != was {
+		a.settings.save()
+	}
+}
+
 func npSettingsFor(pane int) settingsCategory {
 	switch pane {
 	case paneLyrics, paneStage:

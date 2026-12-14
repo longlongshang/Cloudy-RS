@@ -105,6 +105,14 @@ func TestSettingsCategoryNavigation(t *testing.T) {
 	}
 	choose("播放", settingsPlayback)
 	choose("关于", settingsAbout)
+	// 更新 is at the foot of the page, under 交流与反馈.
+	scrollAbout := func(dy float32) {
+		pane, _ := tt.Find("关于设置项")
+		tt.Scroll(pane.X+40, pane.Y+pane.H/2, 0, dy)
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	scrollAbout(2000)
 	toggle("自动安装更新", "后台发现新版本时直接装好，下次打开软件时生效；手动检查仍会先问你")
 	if !a.settings.UpdateInstall {
 		t.Fatal("the update preference did not change")
@@ -114,12 +122,8 @@ func TestSettingsCategoryNavigation(t *testing.T) {
 	if !a.settings.UpdateInstall {
 		t.Fatal("returning to about lost the update preference")
 	}
-	// 支持作者 stands above 更新: down to its button.
-	if pane, ok := tt.Find("关于设置项"); ok {
-		tt.Scroll(pane.X+40, pane.Y+pane.H/2, 0, 220)
-		tt.Advance(time.Second)
-		tt.Frame()
-	}
+	// 检查更新 is beside the version, at the head of the page.
+	scrollAbout(-2000)
 	if err := tt.Click("检查更新"); err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +329,7 @@ func TestFeedbackMailClosed(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settingsView.open, a.settingsView.tab = true, settingsAbout
-	a.feedback.text = "你好"
+	a.feedback.text, a.feedback.open = "你好", true
 	tt := ui.NewTester(a.view, 1100, 900)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
@@ -336,7 +340,7 @@ func TestFeedbackMailClosed(t *testing.T) {
 	if tt.HasText("用邮件发送") || tt.HasText("添加图片") {
 		t.Fatal("the mail, or its pictures, are offered while it is closed")
 	}
-	if !tt.HasText("发到 B 站私信") || !tt.HasText("去 Issue 反馈") {
+	if !tt.HasText("发到 B 站私信") || !tt.HasText("去 GitHub 反馈") {
 		t.Fatal("the ways to send feedback are not shown")
 	}
 	a.sendFeedback()

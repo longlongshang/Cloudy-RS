@@ -54,8 +54,8 @@ ORT proves too slow, not the start.
 ### Reuse the captions' library
 
 `internal/speech/natives.go` downloads `onnxruntime` beside sherpa-onnx's C
-API for six platforms, from the release `sherpa-onnx-2.0.1`, signed on
-macOS by the app's team (the hardened runtime loads no other). The ONNX
+API for six platforms, from the release `sherpa-onnx-2.0.1`, as sherpa-onnx
+builds them (ad hoc signed on macOS, as the app is). The ONNX
 Runtime library exports `OrtGetApiBase`, from which the whole C API is
 reached; nothing of sherpa-onnx is needed to use it. So:
 

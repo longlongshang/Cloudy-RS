@@ -17,11 +17,28 @@ import (
 // its classic (ui_stage.go); 云阶, which stacks a line in staggered rows,
 // each springing in as it is sung; and 倾诉, which breaks a line into a
 // few large lines, one of them leaning, its characters swelling as they
-// are sung.
+// are sung; and 心象, which scatters a line into a cloud about one word
+// (ui_stage_cadenza.go). 尺素 is Cloudy's own (stage_chisu.go).
 var stageStyles = []struct{ id, label string }{
 	{"", "流光"},
 	{"partita", "云阶"},
 	{"tilt", "倾诉"},
+	{"chisu", "尺素"},
+	{"cadenza", "心象"},
+	{"scene", "换景"},
+}
+
+// stageAmp scales the stage's poses only with full motion.
+func (a *app) stageAmp() float64 {
+	if a.motion == motionFull {
+		switch a.settings.StageIntensity {
+		case "calm":
+			return 0.65
+		case "chaotic":
+			return 1.35
+		}
+	}
+	return 1
 }
 
 // stageStyleButton names the stage's style, and opens the menu of the
@@ -54,10 +71,30 @@ func (a *app) stageStyleButton(c *ui.Context) {
 			a.settings.save()
 		}})
 	}
-	a.menuBelow(b, false, [][]menuAction{styles, {{label: "火花", checked: a.settings.StageSparks, do: func() {
+	intensity := menuAction{label: "动画强度"}
+	var levels []menuAction
+	for _, level := range []struct{ id, label string }{{"calm", "平静"}, {"", "标准"}, {"chaotic", "混乱"}} {
+		checked := a.settings.StageIntensity == level.id
+		if checked {
+			intensity.note = level.label
+		}
+		levels = append(levels, menuAction{label: level.label, checked: checked, do: func() {
+			a.settings.StageIntensity = level.id
+			a.settings.save()
+		}})
+	}
+	intensity.sub = [][]menuAction{levels}
+	groups := [][]menuAction{styles, {intensity}}
+	switch a.settings.StageStyle {
+	case "chisu":
+		groups = append(groups, a.chisuMenu())
+	case "scene":
+		groups = append(groups, a.sceneMenu())
+	}
+	a.menuBelow(b, false, append(groups, []menuAction{{label: "火花", checked: a.settings.StageSparks, do: func() {
 		a.settings.StageSparks = !a.settings.StageSparks
 		a.settings.save()
-	}}, {label: "更多歌词设置…", do: func() { a.openSettingsAt(settingsLyrics) }}}}, nil)
+	}}, {label: "更多歌词设置…", do: func() { a.openSettingsAt(settingsLyrics) }}}), nil)
 }
 
 // sparkTime is how long a word's sparks fly.
@@ -266,6 +303,7 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h
 	}
 	f *= 0.8
 	f = partitaFit(c, l, rows, f, room)
+	amp := float32(a.stageAmp())
 	grow := 1 + 0.05*(1-fade)
 	ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().
 		Opacity(fade).Scale(grow, grow).PassThrough().Children(func() {
@@ -273,15 +311,16 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h
 			words := l.Words[row.from:row.to]
 			since := float32((pos - (words[0].Start - lookahead)).Seconds())
 			end := float32((pos - max(words[len(words)-1].End, words[len(words)-1].Start+150*time.Millisecond)).Seconds())
-			side := float32(40)
+			side := 40 * amp
 			if row.left {
-				side = -40
+				side = -side
 			}
 			x, scale, opacity := row.x+side, float32(0.85), float32(0)
 			if since > 0 {
 				e := springStep(since)
 				x, scale, opacity = lerp(row.x+side, row.x, e), lerp(0.85, 1, e), clamp01(since/0.1)
 			}
+			scale = 1 + (scale-1)*amp
 			// The guide, a corner under the row's end, drawn in as it
 			// comes, lit while it is sung.
 			guide, color, alpha := easeOutCubic(since/0.4), white, float32(0.14)
@@ -410,7 +449,8 @@ func splitParts(words []lyrics.Word, units [][2]int, n int) []tiltPart {
 // the accent, its characters up and down by turns. The whole line is at
 // opacity fade, rising a little as it goes; with sparks, each word throws
 // them as it is sung.
-func tiltLine(c *ui.Context, l *lyrics.Line, pos time.Duration, w, fade float32, accent ui.Color, sparks bool) {
+func (a *app) tiltLine(c *ui.Context, l *lyrics.Line, pos time.Duration, w, fade float32, accent ui.Color) {
+	amp := float32(a.stageAmp())
 	size := min(w*0.06875, 90)
 	avail := w * 0.85
 	style := func(p tiltPart) (weight int, spacing float32) {
@@ -442,16 +482,16 @@ func tiltLine(c *ui.Context, l *lyrics.Line, pos time.Duration, w, fade float32,
 	}
 
 	ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(14).
-		Translate(0, -12*(1-fade)).Opacity(fade).PassThrough().Children(func() {
+		Translate(0, -12*(1-fade)*amp).Opacity(fade).PassThrough().Children(func() {
 		for pi, part := range parts {
-			tiltPartView(c.Key(pi), l.Words[part.from:part.to], part, pos, size, accent, sparks, pi == len(parts)-1)
+			tiltPartView(c.Key(pi), l.Words[part.from:part.to], part, pos, size, amp, accent, a.settings.StageSparks, pi == len(parts)-1)
 		}
 	})
 }
 
 // tiltPartView shows a part of a line on 倾诉, its words, as they are at
 // pos, last when the part ends the line.
-func tiltPartView(c *ui.Context, words []lyrics.Word, part tiltPart, pos time.Duration, size float32, accent ui.Color, sparks, last bool) {
+func tiltPartView(c *ui.Context, words []lyrics.Word, part tiltPart, pos time.Duration, size, amp float32, accent ui.Color, sparks, last bool) {
 	ease := func(t float32) float32 { t = clamp01(t); return 1 - (1-t)*(1-t) }
 	since := float32((pos - (words[0].Start - tiltLead)).Seconds())
 	weight, spacing, gap, color, pulse := 400, float32(0.08), float32(0.25), white, float32(0.15)
@@ -464,7 +504,8 @@ func tiltPartView(c *ui.Context, words []lyrics.Word, part tiltPart, pos time.Du
 	} else if part.tail {
 		size *= 1.18
 	}
-	row := ui.Row(c).AlignItems(ui.Center).Translate(0, rise).Scale(scale, scale).Opacity(in)
+	scale = 1 + (scale-1)*amp
+	row := ui.Row(c).AlignItems(ui.Center).Translate(0, rise*amp).Scale(scale, scale).Opacity(in)
 	row.Children(func() {
 		k := 0 // characters so far, not counting spaces
 		for wi, word := range words {
@@ -496,8 +537,8 @@ func tiltPartView(c *ui.Context, words []lyrics.Word, part tiltPart, pos time.Du
 				ch := ui.Text(c.Key([2]int{wi, i}), string(r)).FontSize(size).FontWeight(weight).NoWrap().
 					TextColor(color).MarginEnd(size*spacing).Opacity(shown).Scale(s, s)
 				if part.lean {
-					// Up and down by turns, from twice as far.
-					y := size / 6 * (2 - shown)
+					// Up and down by turns, further out as they appear.
+					y := size / 6 * (1 + (1-shown)*amp)
 					if k%2 == 0 {
 						y = -y
 					}

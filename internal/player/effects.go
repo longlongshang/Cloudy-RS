@@ -83,9 +83,16 @@ func peaking(rate, f0, gain float64) biquad {
 	if gain == 0 || f0 >= rate/2*0.9 {
 		return flat
 	}
+	return bell(rate, f0, gain, 1.41)
+}
+
+// bell is peaking of width q, worked out even at 0 dB: there it passes
+// the sound as it is, but a filter whose gain moves frame by frame through
+// 0 keeps its memory rather than drop it for flat.
+func bell(rate, f0, gain, q float64) biquad {
 	A := math.Pow(10, gain/40)
 	w := 2 * math.Pi * f0 / rate
-	alpha := math.Sin(w) / (2 * 1.41)
+	alpha := math.Sin(w) / (2 * q)
 	cos := math.Cos(w)
 	a0 := 1 + alpha/A
 	return biquad{
@@ -99,6 +106,11 @@ func lowShelf(rate, f0, gain float64) biquad {
 	if gain == 0 {
 		return flat
 	}
+	return shelfLow(rate, f0, gain)
+}
+
+// shelfLow is lowShelf worked out even at 0 dB, as bell is.
+func shelfLow(rate, f0, gain float64) biquad {
 	A := math.Pow(10, gain/40)
 	w := 2 * math.Pi * f0 / rate
 	cos, sin := math.Cos(w), math.Sin(w)
@@ -119,6 +131,11 @@ func highShelf(rate, f0, gain float64) biquad {
 	if gain == 0 {
 		return flat
 	}
+	return shelfHigh(rate, f0, gain)
+}
+
+// shelfHigh is highShelf worked out even at 0 dB, as bell is.
+func shelfHigh(rate, f0, gain float64) biquad {
 	A := math.Pow(10, gain/40)
 	w := 2 * math.Pi * f0 / rate
 	cos, sin := math.Cos(w), math.Sin(w)
@@ -404,4 +421,19 @@ func (s *shaper) Close() error {
 		return c.Close()
 	}
 	return nil
+}
+
+// highPass is a second-order high-pass at f0, its Q 1/√2: flat above.
+func highPass(rate, f0 float64) biquad { return highPassQ(rate, f0, 1/math.Sqrt2) }
+
+// highPassQ is a high-pass at f0 of quality q.
+func highPassQ(rate, f0, q float64) biquad {
+	w := 2 * math.Pi * f0 / rate
+	alpha := math.Sin(w) / (2 * q)
+	cw := math.Cos(w)
+	a0 := 1 + alpha
+	return biquad{
+		b0: (1 + cw) / 2 / a0, b1: -(1 + cw) / a0, b2: (1 + cw) / 2 / a0,
+		a1: -2 * cw / a0, a2: (1 - alpha) / a0,
+	}
 }

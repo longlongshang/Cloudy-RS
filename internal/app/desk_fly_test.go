@@ -130,3 +130,44 @@ func TestDeskFlyFrames(t *testing.T) {
 		}
 	}
 }
+
+// Standing, the character being sung is lit down its glyph as far as it is
+// sung, not down its room: half sung, to about the middle of its ink.
+func TestDeskStandingLitDownTheGlyph(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	look := a.deskLookOf("plain")
+	look.unsung, look.sung, look.edge = ui.RGB(0, 0, 255), ui.RGB(255, 0, 0), ui.Color{}
+	a.deskLit = 0.5
+	const size = 64
+	pieces := []deskPiece{{text: "爱", h: size * deskStep}}
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(ui.RGB(0, 0, 0))
+		ui.Box(c).Absolute().Left(10).Top(10).Children(func() {
+			a.deskColumn(c, 0, pieces, func(int) ui.Color { return look.unsung }, size, 800, look, true, nil)
+		})
+	}, 100, 120)
+	tt.Frame()
+	img := tt.Image()
+	top, bottom, lit := -1, -1, -1
+	for y := range 120 {
+		for x := range 100 {
+			p := img.RGBAAt(x, y)
+			if p.R > 100 || p.B > 100 {
+				if top < 0 {
+					top = y
+				}
+				bottom = y
+			}
+			if p.R > 100 && int(p.R)+20 >= int(p.B) { // at least half lit: the middle of the edge
+				lit = y
+			}
+		}
+	}
+	if top < 0 {
+		t.Fatal("nothing drawn")
+	}
+	if k := float32(lit-top) / float32(bottom-top); k < 0.4 || k > 0.62 {
+		t.Errorf("half sung, lit down to %.2f of the glyph (rows %d–%d, lit to %d)", k, top, bottom, lit)
+	}
+}

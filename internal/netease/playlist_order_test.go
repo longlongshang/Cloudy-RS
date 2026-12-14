@@ -68,6 +68,27 @@ func TestMoveNotKept(t *testing.T) {
 	}
 }
 
+// A move that shows up after the last wait is still kept.
+func TestMoveReadsOrderAfterLastWait(t *testing.T) {
+	had, want := []int64{1, 2, 3}, []int64{3, 1, 2}
+	_, sent := fakeOrder(t, had, func(_, order []int64) []int64 { return order })
+	read := askTrackIDs
+	checks := 0
+	askTrackIDs = func(pid int64) ([]int64, error) {
+		if *sent > 0 {
+			checks++
+			if checks <= 4 {
+				return had, nil
+			}
+		}
+		return read(pid)
+	}
+	got, err := MovePlaylistSongs(7, []int64{3}, AtTop)
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("after %d checks: got %v, %v; want %v", checks, got, err, want)
+	}
+}
+
 // Songs lost on the way are added again.
 func TestMoveLosesNothing(t *testing.T) {
 	added, _ := fakeOrder(t, []int64{1, 2, 3}, func(_, order []int64) []int64 { return order[:1] })

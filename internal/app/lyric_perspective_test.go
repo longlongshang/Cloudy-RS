@@ -159,6 +159,39 @@ func TestLyricWheelCatchesStaggeredRows(t *testing.T) {
 	}
 }
 
+// Taking over a long seek used to freeze overlapping rows mid-stagger.
+func TestLyricLongSeekKeepsRowsApart(t *testing.T) {
+	a, tt := lyricFollowTester()
+	for _, target := range []time.Duration{160 * time.Second, 50 * time.Second} {
+		a.pl.Seek(target)
+		tt.Frame()
+		tt.Advance(240 * time.Millisecond)
+		tt.Frame()
+		tt.Wheel(300, 300, 0, 24)
+		tt.Frame()
+		var prev ui.Rect
+		checked := 0
+		for i := 0; i < 22; i++ {
+			r, ok := tt.Find(fmt.Sprintf("Line %02d", i))
+			if !ok || r.Y < 1 || r.Y+r.H >= 599 {
+				continue
+			}
+			if prev.H > 0 && r.Y-prev.Y < prev.H*0.65 {
+				t.Fatalf("seek to %v: row %d at %.1f overlaps previous row at %.1f (height %.1f)", target, i, r.Y, prev.Y, prev.H)
+			}
+			prev = r
+			checked++
+		}
+		if checked < 2 {
+			t.Fatalf("seek to %v: only %d complete rows visible", target, checked)
+		}
+		tt.Advance(2 * time.Second)
+		tt.Frame()
+		tt.Advance(2 * time.Second)
+		tt.Frame()
+	}
+}
+
 // A drag during a stagger catches all rows before painting and must not apply the old parent lag again.
 func TestLyricDragCatchesMovingRows(t *testing.T) {
 	a, tt := lyricFollowTester()
@@ -261,7 +294,7 @@ func TestLyricFollowFrames(t *testing.T) {
 	a.pl.SetLyrics(lines)
 	a.pl.Seek(35 * time.Second)
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(24).Background(ui.Hex("#182235")).Children(func() {
+		ui.Column(c).Fill().Font(a.fontFamily()).Padding(24).Background(ui.Hex("#182235")).Children(func() {
 			a.lyricsPane(c, a.pl.Current(), 760)
 		})
 	}, 620, 760)
@@ -281,7 +314,12 @@ func TestLyricFollowFrames(t *testing.T) {
 		tt.Frame()
 		tt.Advance(2 * time.Second)
 	}
+	save("lyrics-focus-sweep")
+	a.motion = motionLite
+	tt.Frame()
 	save("lyrics-focus-native-words")
+	a.motion = motionFull
+	tt.Frame()
 	a.pl.Seek(41 * time.Second)
 	tt.Frame()
 	save("lyrics-newly-active")

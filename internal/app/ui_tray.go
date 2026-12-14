@@ -230,9 +230,13 @@ func (a *app) trayCommands() [][]trayCommand {
 	if a.settings.DeskLyrics {
 		lyricsState = "已开启"
 	}
-	miniState := ""
-	if a.miniWin != nil && a.miniWin.IsVisible() {
-		miniState = "已打开"
+	miniOpen := a.miniWin != nil && a.miniWin.IsVisible()
+	if onMiniOpen != nil {
+		miniOpen = onMiniOpen(a)
+	}
+	miniLabel, miniRun := "迷你窗口", a.showMini
+	if miniOpen {
+		miniLabel, miniRun = "关闭迷你窗口", a.closeMini
 	}
 	front := func(fn func()) func() {
 		return func() { mygo.App.Focus(); fn() }
@@ -242,7 +246,7 @@ func (a *app) trayCommands() [][]trayCommand {
 		{
 			{icon: iconLyrics, label: "桌面歌词", status: lyricsState, run: a.toggleDeskLyrics},
 			{icon: iconLock, label: lockLabel, status: lockState, run: a.toggleDeskLock},
-			{icon: iconMiniWin, label: "迷你窗口", status: miniState, run: a.showMini},
+			{icon: iconMiniWin, label: miniLabel, run: miniRun},
 		},
 		{
 			{icon: iconSettings, label: "设置…", run: front(a.openSettings)},

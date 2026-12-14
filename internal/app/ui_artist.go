@@ -387,7 +387,7 @@ func (a *app) scrollPage(c *ui.Context, content func()) {
 // empty says a list has nothing in it.
 func (a *app) empty(c *ui.Context, msg string) {
 	ui.Column(c).Padding(40, 0).Gap(12).AlignItems(ui.Center).AlignSelf(ui.Center).Children(func() {
-		mascotView(c, 72)
+		markView(c, 72, a.pal.muted.Alpha(.5))
 		ui.Text(c, msg).FontSize(13).TextColor(a.pal.muted)
 	})
 }

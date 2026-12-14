@@ -80,6 +80,7 @@ func (a *app) noteVersion(current string) {
 	if !updated {
 		return
 	}
+	a.noteGroup()
 	w := &a.whatsNew
 	held := a.channel.asking
 	*w = whatsNewState{open: !held, held: held, back: back, version: current, notes: notes, cover: cover, try: try}

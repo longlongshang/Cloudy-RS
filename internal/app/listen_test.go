@@ -17,6 +17,7 @@ import (
 // gives listenDir a folder of its own.
 func init() {
 	listenDir = func() (string, error) { return "", errors.New("tests keep no ledger") }
+	weekMinutes = func(time.Time, bool) ([7]int, bool, error) { return [7]int{}, false, nil }
 }
 
 // withPlays gives a the ledger plays, kept since long ago.
@@ -30,21 +31,25 @@ func playAt(t netease.Track, at time.Time, secs int, dev string) listenEntry {
 	return listenEntry{Track: t, At: at.UnixMilli(), Secs: secs, Dev: dev}
 }
 
-// The weeks are NetEase's: Monday to Sunday, turning at Beijing's midnight,
-// whatever the clock of the computer.
+// The weeks are those of NetEase's 听歌足迹: Sunday to Saturday, turning at
+// Beijing's midnight, whatever the clock of the computer.
 func TestListenWeekIsBeijings(t *testing.T) {
 	la, _ := time.LoadLocation("America/Los_Angeles")
-	// Sunday 07:59 in Los Angeles is Sunday 23:59 in Beijing: the week of
-	// Monday 11-16. A minute later it is Monday in Beijing.
-	sun := time.Date(2026, 11, 22, 7, 59, 0, 0, la)
-	if got := weekStartOf(sun); !got.Equal(time.Date(2026, 11, 16, 0, 0, 0, 0, beijing)) {
-		t.Fatalf("week of %v: %v", sun, got)
+	// Saturday 07:59 in Los Angeles is Saturday 23:59 in Beijing: the week
+	// of Sunday 11-22. A minute later it is Sunday in Beijing.
+	sat := time.Date(2026, 11, 28, 7, 59, 0, 0, la)
+	if got := weekStartOf(sat); !got.Equal(time.Date(2026, 11, 22, 0, 0, 0, 0, beijing)) {
+		t.Fatalf("week of %v: %v", sat, got)
 	}
-	if got := weekStartOf(sun.Add(time.Minute)); !got.Equal(time.Date(2026, 11, 23, 0, 0, 0, 0, beijing)) {
+	if got := weekStartOf(sat.Add(time.Minute)); !got.Equal(time.Date(2026, 11, 29, 0, 0, 0, 0, beijing)) {
 		t.Fatalf("a minute later: %v", got)
 	}
-	if weekRange(weekStartOf(sun)) != "11.16 – 11.22" || weekdayOf(sun) != 6 || weekdayOf(sun.Add(time.Minute)) != 0 {
-		t.Fatalf("%q %d", weekRange(weekStartOf(sun)), weekdayOf(sun))
+	if weekRange(weekStartOf(sat)) != "11.22 – 11.28" || weekdayOf(sat) != 6 || weekdayOf(sat.Add(time.Minute)) != 0 {
+		t.Fatalf("%q %d", weekRange(weekStartOf(sat)), weekdayOf(sat))
+	}
+	// The week from Sunday 11-22 is ISO week 48, that of its Monday.
+	if n := weekNumber(weekStartOf(sat)); n != 48 {
+		t.Fatalf("week number %d", n)
 	}
 	if weekLength(380*60) != "6 小时 20 分" || weekLength(35*60) != "35 分钟" || weekLength(120*60) != "2 小时" {
 		t.Fatal(weekLength(380 * 60))
@@ -85,17 +90,17 @@ func TestListenWeekReport(t *testing.T) {
 	ar := func(name string) []netease.Artist { return []netease.Artist{{ID: int64(len(name)), Name: name}} }
 	x := netease.Track{ID: 1, Name: "Crucified", Artists: ar("Army of Lovers"), Album: netease.Album{ID: 11, Name: "Big Battle of Egos"}, Duration: 213000}
 	y := netease.Track{ID: 2, Name: "Cruel Summer", Artists: ar("Taylor Swift"), Album: netease.Album{ID: 12, Name: "Lover"}, Duration: 178000}
-	mon := time.Date(2026, 11, 23, 0, 0, 0, 0, beijing)
+	mon := time.Date(2026, 11, 22, 0, 0, 0, 0, beijing) // a Sunday
 	withPlays(a,
 		playAt(x, mon.Add(9*time.Hour), 213, ""),
 		playAt(x, mon.Add(10*time.Hour), 213, ""),
 		playAt(x, mon.Add(26*time.Hour), 100, "android"),
 		playAt(y, mon.Add(30*time.Hour), 178, "iphone"),
-		// The Sunday before, and the Monday after: other weeks.
+		// The Saturday before, and the Sunday after: other weeks.
 		playAt(y, mon.Add(-time.Minute), 178, ""),
 		playAt(y, mon.AddDate(0, 0, 7), 178, ""),
 	)
-	// The Sunday before comes first.
+	// The Saturday before comes first.
 	a.listen.plays[1].Src, a.listen.plays[2].Src = "daily", "playlist"
 	r := a.report(mon)
 	if r.count != 4 || r.secs != 213+213+100+178 || len(r.songs) != 2 || r.songs[0].Track.ID != 1 || r.songs[0].Plays != 3 {
@@ -113,7 +118,7 @@ func TestListenWeekReport(t *testing.T) {
 	if len(r.sources) != 2 || r.sources[0].Plays != 1 {
 		t.Fatalf("sources %+v", r.sources)
 	}
-	// Each week once: the one before has the Sunday's play only.
+	// Each week once: the one before has the Saturday's play only.
 	if before := a.report(mon.AddDate(0, 0, -7)); before.count != 1 || a.report(mon) != r {
 		t.Fatalf("week before %d", before.count)
 	}
@@ -143,16 +148,16 @@ func TestListenKeepsPlays(t *testing.T) {
 	song := netease.Track{ID: 5, Name: "英雄", Duration: 202000}
 	now := time.Date(2026, 11, 25, 20, 0, 0, 0, beijing)
 	a.listen.src = "search"
-	a.keepListened(song, 20*time.Second, false, now)
-	a.keepListened(song, 90*time.Second, false, now)
-	a.keepListened(song, 202*time.Second, true, now.Add(time.Hour))
-	a.keepListened(netease.Track{ID: 6, ProgramID: 9, Duration: 600000}, time.Minute, true, now)
+	a.keepListened(song, 20*time.Second, false, false, now)
+	a.keepListened(song, 90*time.Second, false, false, now)
+	a.keepListened(song, 202*time.Second, true, false, now.Add(time.Hour))
+	a.keepListened(netease.Track{ID: 6, ProgramID: 9, Duration: 600000}, time.Minute, true, false, now)
 	l := a.ledger()
 	if len(l.plays) != 2 || l.plays[0].Secs != 90 || l.plays[1].Secs != 202 || l.plays[0].Src != "search" {
 		t.Fatalf("plays %+v", l.plays)
 	}
 	// The writes run off the main thread.
-	file := filepath.Join(dir, "42", "week-2026-11-23.json")
+	file := filepath.Join(dir, "42", "week-2026-11-22.json")
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		plays, since := readLedger(42)
@@ -181,7 +186,7 @@ func TestListenKeepsAnotherCopysPlays(t *testing.T) {
 	old := listenDir
 	listenDir = func() (string, error) { return dir, nil }
 	t.Cleanup(func() { listenDir = old })
-	mon := time.Date(2026, 11, 30, 0, 0, 0, 0, beijing)
+	mon := time.Date(2026, 11, 29, 0, 0, 0, 0, beijing) // a Sunday
 	a := newTestApp()
 	a.profile = &netease.Profile{UserID: 42}
 	first := playAt(song(1, "one"), mon.Add(time.Hour), 200, "")
@@ -219,7 +224,7 @@ func TestListenKeepsAnotherCopysPlays(t *testing.T) {
 		t.Fatalf("week %d s", r.secs)
 	}
 	note, err := os.ReadFile(filepath.Join(dir, "42", "ledger.log"))
-	if err != nil || !strings.Contains(string(note), "load (account was 0)") || !strings.Contains(string(note), "held 1 plays the ledger had not") || !strings.Contains(string(note), "week 11-30: 3 plays") {
+	if err != nil || !strings.Contains(string(note), "load (account was 0)") || !strings.Contains(string(note), "held 1 plays the ledger had not") || !strings.Contains(string(note), "week 11-29: 3 plays") {
 		t.Fatalf("ledger.log %q, %v", note, err)
 	}
 }
@@ -238,7 +243,7 @@ func TestListenRepairsMetaAndKeepsWeeks(t *testing.T) {
 			listenDir = func() (string, error) { return dir, nil }
 			t.Cleanup(func() { listenDir = old })
 			history := tempHistory(t)
-			mon := time.Date(2026, 11, 23, 0, 0, 0, 0, beijing)
+			mon := time.Date(2026, 11, 22, 0, 0, 0, 0, beijing) // a Sunday
 			write := func(path string, value any) []byte {
 				t.Helper()
 				b, err := json.Marshal(value)

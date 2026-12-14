@@ -38,8 +38,16 @@ func (a *app) applyOutput() {
 }
 
 // exclusiveOffered is whether the output can have its device to itself:
-// on Windows, WASAPI's exclusive mode.
-const exclusiveOffered = runtime.GOOS == "windows"
+// on Windows, WASAPI's exclusive mode; on macOS, hog mode.
+const exclusiveOffered = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+
+// exclusiveDesc says what 独占模式 does, in the system's own terms.
+func exclusiveDesc() string {
+	if runtime.GOOS == "darwin" {
+		return "Cloudy 单独占用输出设备，按每首歌的采样率切换声卡的采样率，用声卡支持的最高位深输出，不经过系统混音。音量 100%、关掉音效和音量均衡时，声卡收到的和文件里的一模一样。开启时其他程序没有声音；暂停后立即让出设备，停止播放几秒后也会让出，声卡的采样率和位深恢复原样"
+	}
+	return "Cloudy 单独占用输出设备，按每首歌的采样率原样送给声卡，不经过系统混音。音量 100%、关掉音效和音量均衡时，声卡收到的和文件里的一模一样。开启时其他程序没有声音，系统音量合成器调不了 Cloudy 的音量；暂停后立即让出设备，停止播放几秒后也会让出"
+}
 
 // exclusiveRow lets the listener have music play through the output alone,
 // at each track's rate. On, it says what the device plays at, or, where it
@@ -49,7 +57,7 @@ func (a *app) exclusiveRow(k *settingsKit) {
 		return
 	}
 	s := &a.settings
-	r := settingRow{label: "独占模式", desc: "Cloudy 单独占用输出设备，按每首歌的采样率原样送给声卡，不经过系统混音。音量 100%、关掉音效和音量均衡时，声卡收到的和文件里的一模一样。开启时其他程序没有声音，系统音量合成器调不了 Cloudy 的音量；暂停后立即让出设备，停止播放几秒后也会让出"}
+	r := settingRow{label: "独占模式", desc: exclusiveDesc()}
 	if s.Exclusive {
 		if f, open := audio.OutputFormat(); open {
 			switch {
@@ -116,6 +124,8 @@ func sharedReason(err error) string {
 	switch {
 	case errors.Is(err, audio.ErrDeviceInUse):
 		return "其他程序正在独占这个设备，现在按共享模式播放"
+	case errors.Is(err, audio.ErrExclusiveNotAllowed) && runtime.GOOS == "darwin":
+		return "这个设备不允许独占，现在按共享模式播放"
 	case errors.Is(err, audio.ErrExclusiveNotAllowed):
 		return "这个设备不允许独占（在系统声音设置的设备属性里可以打开），现在按共享模式播放"
 	case errors.Is(err, audio.ErrNoExclusiveFormat):

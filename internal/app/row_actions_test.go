@@ -174,3 +174,43 @@ func TestRowActsFrames(t *testing.T) {
 		save("rowacts-comments-"+theme, tt)
 	}
 }
+
+// The bar's comments button brings the comments of the song playing out
+// over the page shown, as a row's does, without opening Now Playing; again,
+// it puts them away.
+func TestBarCommentsOverPage(t *testing.T) {
+	threadComments = func(string, int, int) (*netease.Comments, error) { return &netease.Comments{Total: 3}, nil }
+	defer func() { threadComments = netease.ThreadComments }()
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.playlists[42] = &netease.Playlist{ID: 42, Name: "测试歌单", Tracks: []netease.Track{{ID: 7, Name: "宝船", Duration: 200000}}}
+	a.pl.Cue([]netease.Track{{ID: 9999, Name: "一张相片"}})
+	tt := ui.NewTester(a.view, 1200, 800)
+	a.open(route{page: pagePlaylist, id: 42})
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	bar := func() ui.Rect {
+		r, ok := tt.Find("播放栏评论")
+		if !ok {
+			t.Fatalf("no comments button in the bar; shows %q", tt.Texts())
+		}
+		return r
+	}
+	r := bar()
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.nowPlaying {
+		t.Fatal("the bar's comments button opened Now Playing")
+	}
+	if !a.songCommentsOut(9999) {
+		t.Fatalf("the playing song's comments are not out over the page (thread %q)", a.drawerThread())
+	}
+	r = bar()
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if a.pageCommentsOut() {
+		t.Error("the bar's button again left them out")
+	}
+}

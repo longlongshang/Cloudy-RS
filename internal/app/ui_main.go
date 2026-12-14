@@ -139,6 +139,7 @@ func (a *app) view(c *ui.Context) {
 		a.coverFlightView(c)
 		a.nowPlayingLayer(c, npOpen, npSettled)
 		a.splash(c)
+		a.syncAppIcon(c.Theme().Dark)
 	})
 	a.dialogsUp = 0 // counted as they are built, for the keys after (seekKeys)
 	// Under the dialogs its songs' menus open.
@@ -153,15 +154,17 @@ func (a *app) view(c *ui.Context) {
 	a.settingsPanel(c)
 	a.privateMessagesPanel(c)
 	a.globalGlassDialog(c)
+	a.automixDownloadDialog(c)
 	a.signOutDialog(c)
 	a.introDialog(c)
 	a.accentDialog(c)
 	a.updateDialog(c)
 	a.channelDialog(c)
 	a.whatsNewDialog(c)
+	a.groupNoticeDialog(c)
 	a.supportCodeDialog(c)
 	a.supportWallDialog(c)
-	a.shortcutEditorDialog(c)
+	a.shortcutRecording(c)
 	a.fontPickerDialog(c)
 	a.effectsDialog(c)
 	a.lyricDownloadDialog(c)
@@ -331,14 +334,15 @@ func (a *app) shortcuts(c *ui.Context) {
 		a.nowPlaying = false
 		a.searchBox.Focus(c)
 	})
-	if !a.nowPlaying {
-		a.setNpFull(false)
+	// F11 goes in and out of full screen from any page.
+	c.OnShortcut(0, ui.KeyF11, func() { a.setNpFull(!a.npFull) })
+	if !a.nowPlaying && a.npFull && !a.batch.order {
+		c.OnShortcut(0, ui.KeyEscape, func() { a.setNpFull(false) })
 	}
 	if !a.nowPlaying && a.batch.order && !a.menu.open && !a.songDrag.moving() {
 		c.OnShortcut(0, ui.KeyEscape, a.cancelBatch)
 	}
 	if a.nowPlaying {
-		c.OnShortcut(0, ui.KeyF11, func() { a.setNpFull(!a.npFull) })
 		c.OnShortcut(0, ui.KeyEscape, func() {
 			if a.wallState.find.open {
 				a.closeWallFind()
@@ -812,7 +816,7 @@ func (a *app) content(c *ui.Context, foreground float32) {
 func (a *app) centered(c *ui.Context, err string, retry func()) {
 	top, bottom := a.insets(c)
 	ui.Column(c).Grow(1).Padding(top, 0, bottom, 0).Center().Gap(12).Children(func() {
-		mascotView(c, 96)
+		markView(c, 96, a.pal.muted.Alpha(.5))
 		ui.Text(c, err).TextColor(a.pal.muted).FontSize(13)
 		if retry != nil && ui.Button(c, "重试").Clicked() {
 			retry()

@@ -56,14 +56,15 @@ type feedbackState struct {
 	sentAt  time.Time
 	note    string
 	failed  bool
+	open    bool      // it is open under its row in the settings
+	copied  time.Time // when the QQ group's number was copied
 }
 
 // feedbackCard is the message, what it is sent with, and the button to send it.
 func (a *app) feedbackCard(c *ui.Context, ink paneInk) {
 	f := &a.feedback
-	ui.Column(c).Padding(16, 20).Gap(12).AlignItems(ui.Stretch).Children(func() {
-		ui.Text(c, feedbackIntro()).FontSize(12).TextColor(ink.muted).LineHeight(1.4)
-		ui.TextArea(c.Key("feedback-text"), &f.text).Placeholder("写下你想说的…").Label("反馈内容").Height(110).FontSize(13.5)
+	ui.Column(c).Padding(0, 16, 14, 16).Gap(10).AlignItems(ui.Stretch).Children(func() {
+		ui.TextArea(c.Key("feedback-text"), &f.text).Placeholder(feedbackIntro()).Label("反馈内容").Height(110).FontSize(13.5)
 		if len(f.images) > 0 {
 			gone := -1
 			ui.Row(c).Gap(8).Children(func() {
@@ -94,7 +95,11 @@ func (a *app) feedbackCard(c *ui.Context, ink paneInk) {
 			if f.failed {
 				note = a.pal.accent
 			}
-			ui.Text(c, f.note).FontSize(12).TextColor(note).Grow(1).Shrink(1).MinWidth(0).MaxLines(2).LineHeight(1.35)
+			said := f.note
+			if said == "" && feedbackBilibiliUID != 0 {
+				said = "会带上软件和系统版本"
+			}
+			ui.Text(c, said).FontSize(12).TextColor(note).Grow(1).Shrink(1).MinWidth(0).MaxLines(2).LineHeight(1.35)
 			label := "发送"
 			if f.sending {
 				label = "后台发送中…"
@@ -112,10 +117,10 @@ func (a *app) feedbackCard(c *ui.Context, ink paneInk) {
 			if feedbackMailOpen && settingButton(c.Key("feedback-send"), ink, "用邮件发送", nil, f.sending || empty, false).Clicked() {
 				a.sendFeedback()
 			}
-			if settingButton(c.Key("feedback-bilibili"), ink, "发到 B 站私信", nil, empty, false).Clicked() {
+			if settingAction(c.Key("feedback-bilibili"), ink, a.pal.accent, "发到 B 站私信", nil, empty, false).Clicked() {
 				a.feedbackToBilibili()
 			}
-			if primaryButton(c.Key("feedback-issue"), "去 Issue 反馈", iconExternal, a.pal, false).Clicked() {
+			if primaryButton(c.Key("feedback-issue"), "去 GitHub 反馈", iconExternal, a.pal, false).Clicked() {
 				a.feedbackToIssue()
 			}
 		})

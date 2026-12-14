@@ -44,16 +44,16 @@ func (a *app) feedbackToBilibili() {
 	a.toast = "反馈内容已复制"
 }
 
-// feedbackIntro says where what is written goes.
 // feedbackMailOpen says whether feedback can go by mail. It cannot for now:
 // the mail is off until it is mended, and the Bilibili messages are the way.
 var feedbackMailOpen = false
 
+// feedbackIntro is what the empty message asks for.
 func feedbackIntro() string {
 	if feedbackBilibiliUID == 0 {
 		return "问题、想法或建议都可以写在这里，会连同图片和软件版本一起发给nya"
 	}
-	return "问题、想法或建议都可以写在这里。「去 Issue 反馈」会把内容和软件、系统版本填进 GitHub 的新 issue，登录 GitHub 后提交即可；没有 GitHub 账号，可以「发到 B 站私信」，会复制内容并打开 nya 的私信页面，粘贴发送"
+	return "写下遇到的问题或想法…"
 }
 
 // feedbackIssues is where issues are written.

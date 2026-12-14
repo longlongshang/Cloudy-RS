@@ -12,11 +12,12 @@ import (
 	"netease-music-mygo/internal/netease"
 )
 
-// The comments drawer narrows the lyrics beside the cover and widens them
-// again: the lines wrap anew, and the regular (flat) lyrics kept the offset
-// of the old wrapping, showing lines not sung yet until the next line came
-// (#56). The line sung stays in sight through both.
-func TestLyricsFollowTheDrawer(t *testing.T) {
+// The comments' drawer comes out over the pane rather than take its room:
+// the lyrics keep the place and the width they had, the line sung staying
+// in sight, and come back to them it goes. It used to narrow the pane the
+// lines are set in, which wrapped them anew, moved them to the middle and
+// kept the offset of the old wrapping (#56; the user, 2026-12-08).
+func TestLyricsStayPutUnderTheDrawer(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settings.LyricPerspective = false
@@ -41,7 +42,9 @@ func TestLyricsFollowTheDrawer(t *testing.T) {
 	tt.Frame()
 	a.pl.Seek(20*8*time.Second + time.Second)
 	settle()
-	inSight := func(when string) {
+	// inSight is where the line sung is, failing when it is not built or
+	// not in the view.
+	inSight := func(when string) ui.Rect {
 		t.Helper()
 		r, ok := tt.Find("第 20 句 这是一句很长很长的歌词，在窄的时候会换成两行甚至三行来显示")
 		if !ok {
@@ -50,12 +53,24 @@ func TestLyricsFollowTheDrawer(t *testing.T) {
 		if r.Y < 0 || r.Y+r.H > 860 {
 			t.Errorf("%s: the line sung is out of sight at %v", when, r)
 		}
+		return r
 	}
-	inSight("before")
+	// The width of the wrapped line is the room the pane gives it, and its
+	// height the size the lines are set at: narrower a pane, and it wraps
+	// the sooner, smaller type and the shorter line. Where it is down the
+	// pane is left out of it: the lyrics go on scrolling as they play.
+	stays := func(when string, was ui.Rect) {
+		t.Helper()
+		r := inSight(when)
+		if abs32(r.X-was.X) > 0.5 || abs32(r.W-was.W) > 0.5 || abs32(r.H-was.H) > 0.5 {
+			t.Errorf("%s: the line sung is at %v, it was at %v", when, r, was)
+		}
+	}
+	was := inSight("before")
 	a.npComments = true
 	settle()
-	inSight("drawer out")
+	stays("drawer out", was)
 	a.npComments = false
 	settle()
-	inSight("drawer back")
+	stays("drawer back", was)
 }

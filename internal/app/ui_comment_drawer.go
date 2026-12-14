@@ -10,9 +10,10 @@ import (
 
 // The comments of Now Playing have no tab of their own: the comments
 // button by the heart brings them out from the right in a drawer of
-// glass, over whatever pane shows, and the lyrics beside the cover make
-// room for it where the window is wide enough; the button again, or the
-// cross on the drawer, puts them away.
+// glass, over the pane, which keeps its width and its lines where they
+// were (the user, 2026-12-08: the drawer took the lyrics' room, and they
+// moved to the middle); the button again, or the cross on the drawer,
+// puts them away.
 
 // npDrawerW is how wide the drawer is, at most.
 const npDrawerW = 404
@@ -23,16 +24,6 @@ var npDrawerMove = ui.Animation{Spring: ui.SpringOptions{Duration: 480 * time.Mi
 // npDrawerWidth is how wide the drawer is in a view w wide.
 func npDrawerWidth(w float32) float32 {
 	return min(npDrawerW, max(300, w*0.36))
-}
-
-// npDrawerRoom is how much more room the pane beside the cover leaves at
-// its right in a view w wide, the drawer out, to stay clear of it: none in
-// a window too narrow to spare it, where the drawer goes over the pane.
-func npDrawerRoom(w float32) float32 {
-	if w < 1100 {
-		return 0
-	}
-	return max(0, npDrawerWidth(w)+48-npSideX(w))
 }
 
 // commentDrawer is the drawer of tr's comments, as far out as a.npDrawer

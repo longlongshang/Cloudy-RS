@@ -84,12 +84,12 @@ The `website/` directory is the original project's site and is not deployed.
 
 ## The two channels
 
-Listeners choose 稳定版 or 预览版 in 设置 → 关于 → 更新 (Windows; `internal/app/channel.go`). 稳定版 updates to the latest release, 预览版 to the newer of it and the newest preview. Going back to the release is offered only when a listener on a preview chose 稳定版 and asked for a check.
+Listeners choose 稳定版 or 预览版 in 设置 → 关于 → 更新 (Windows, macOS and Linux, Windows alone until 1.5.0-preview.2; `internal/app/channel.go`). 稳定版 updates to the latest release, 预览版 to the newer of it and the newest preview. Going back to the release is offered only when a listener on a preview chose 稳定版 and asked for a check.
 
 - **Versions**: `NEXT_VERSION` holds the release that previews lead to, such as 1.4.5 after 1.4.2: previews are `1.4.5-preview.N`, N from 1 and one above the last tag of them, and the versions between (1.4.3, 1.4.4) are for fixes, made on a branch off the release's tag with the fix cherry-picked from main, so that previews stay newer than it. The fix must be on main too: previews get it from there. Raise `NEXT_VERSION` in the same commit that bumps `version` to it (1.4.5, then 1.4.10): `preview.yml` refuses one that is not above the release.
 - **Release** what has been in previews, unchanged, for three to five days with no report of a crash or lost data, at the owner's yes.
 
-`preview.yml` publishes a preview of the newest commit of main whose tests passed, started by hand when the owner says so: it no longer goes out by itself each night (the owner stopped that at 1.4.5-preview.5). Its notes are the titles of the commits since the last one (supporters on the thanks wall don't count), after what `notes` asks to try; with `replace`, `notes` is the whole of them, in Markdown, for a preview whose notes the owner wants written out; `commit` builds one of main's commits whose tests passed in place of the newest, to leave out what was merged after it:
+`preview.yml` publishes a preview of the newest commit of main whose tests passed, for Windows, macOS and Linux, started by hand when the owner says so: it no longer goes out by itself each night (the owner stopped that at 1.4.5-preview.5). Its notes are the titles of the commits since the last one (supporters on the thanks wall don't count), after what `notes` asks to try; with `replace`, `notes` is the whole of them, in Markdown, for a preview whose notes the owner wants written out; `commit` builds one of main's commits whose tests passed in place of the newest, to leave out what was merged after it:
 
 ```bash
 gh workflow run preview.yml --repo nya-owo/cloudy -f notes="要大家试什么"
@@ -97,7 +97,7 @@ gh workflow run preview.yml --repo nya-owo/cloudy -f replace=true -f notes="$(ca
 gh workflow run preview.yml --repo nya-owo/cloudy -f commit=4fea990c   # leave out what came after it on main
 ```
 
-A preview is the prerelease `preview-1.4.5-preview.N`, its notes the titles of the commits, without those that only add supporters to the thanks wall: they reach listeners with the next change of the app. Installed previews find it by the manifests in the prerelease tagged `preview`: never delete that one, nor the last few previews, which its manifests name and the next deltas are made from. A bad preview is replaced by the next, not withdrawn: revert on main, then start the workflow. Check what it offers:
+A preview is the prerelease `preview-1.4.5-preview.N`, its notes the titles of the commits, without those that only add supporters to the thanks wall: they reach listeners with the next change of the app. Installed previews find it by the manifests in the prerelease tagged `preview`: never delete that one, nor the last few previews, which its manifests name and the next deltas are made from. The three systems build at once into a draft, published once Windows is in: a macOS or Linux build that fails leaves its listeners on the preview before, with a warning in the run, and a failed Windows build publishes nothing and leaves the draft, which the next run deletes. A bad preview is replaced by the next, not withdrawn: revert on main, then start the workflow. Check what it offers:
 
 ```bash
 curl -sL https://github.com/nya-owo/cloudy/releases/download/preview/update-windows-amd64.json

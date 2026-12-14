@@ -149,7 +149,8 @@ func TestPlayerBarCentered(t *testing.T) {
 }
 
 // The compact menu retains mode selection and playlist actions; its
-// visible comment button still opens the current song's comments.
+// visible comment button still opens the current song's comments, over
+// the page.
 func TestPlayerBarCompactActions(t *testing.T) {
 	a := playerBarLayoutApp()
 	a.profile = &netease.Profile{UserID: 1}
@@ -188,8 +189,8 @@ func TestPlayerBarCompactActions(t *testing.T) {
 	if err := tt.Click("评论"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.nowPlaying || !a.npComments {
-		t.Fatal("comment button no longer opens comments")
+	if a.nowPlaying || !a.songCommentsOut(7) {
+		t.Fatal("comment button no longer opens comments over the page")
 	}
 }
 

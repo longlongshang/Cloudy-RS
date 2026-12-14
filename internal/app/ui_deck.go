@@ -76,6 +76,10 @@ type deckState struct {
 	// turn; and whether the listener edits what the calendar holds.
 	target             deckPage
 	targeting, editing bool
+
+	// How far the calendar has spread, 0 at rest to 1, as the pointer is
+	// over it or its pages move (deckSpread).
+	spread float32
 }
 
 // The calendar's measures.
@@ -95,6 +99,7 @@ const (
 	deckTabTop     = 14 // how far down the first is
 	deckTabH       = 34 // how tall each is
 	deckTabGap     = 3  // and how far apart
+	deckEditH      = 26 // the one that edits the calendar
 )
 
 // deckSpring moves a page: it takes over from a pull at the pull's speed.
@@ -158,7 +163,8 @@ func (a *app) deckNext(c *ui.Context, order []deckPage) {
 	if len(order) < 2 || d.flipping {
 		return
 	}
-	d.leaving, d.flipping = order[0], true
+	// Gone as far as it was pulled, till the page leaving says otherwise.
+	d.leaving, d.flipping, d.gone = order[0], true, d.lift
 	d.stripCool = true
 	d.front, d.lift, d.pulling = order[1], 0, false
 	a.deckLearned()
@@ -322,11 +328,15 @@ func (a *app) homeDeck(c *ui.Context, now time.Time) {
 		_, y, _ := deck.PointerPosition()
 		return y
 	}
+	spread, fan := a.deckSpread(c, deck)
+	peek := lerp(deckPeekRest, deckPeek, fan)
+	tone := deck.AnimateColor("tone", a.pageTone(), ui.Animation{Duration: 600 * time.Millisecond})
+	holes := lerp(deckHoleRest, deckHoleOpen, spread)
 	deck.Children(func() {
-		// The board under the pages.
-		if n > 1 {
-			ui.Box(c.Key("board")).Absolute().Top(float32(peeks)*deckPeek+deckBoard).Left(0).Right(deckTabW).Height(dailyHeight).
-				Radius(dailyRadius).Background(a.pal.faint.Alpha(0.5)).Shadow(0, 8, 20, -10, a.pal.cardShade)
+		// The board under the pages, as the calendar spreads.
+		if n > 1 && spread > 0.003 {
+			ui.Box(c.Key("board")).Absolute().Top(float32(peeks)*peek+deckBoard*fan).Left(0).Right(deckTabW).Height(dailyHeight).
+				Radius(dailyRadius).Background(a.pal.faint.Alpha(0.5)).Shadow(0, 8, 20, -10, a.pal.cardShade).Opacity(clamp01(spread))
 		}
 		a.deckTabs(c, pages)
 
@@ -347,8 +357,8 @@ func (a *app) homeDeck(c *ui.Context, now time.Time) {
 				up = d.raised
 			}
 			up = sheet.AnimateTo("up", up, ui.Animation{Duration: 120 * time.Millisecond})
-			y := float32(depth) * deckPeek
-			y -= deckPeek * up
+			y := float32(depth) * peek
+			y -= peek * up
 			show := float32(1)
 			if d.arrives && pg == d.arriving {
 				if !d.arrived {
@@ -366,8 +376,8 @@ func (a *app) homeDeck(c *ui.Context, now time.Time) {
 			sheet.Translate(0, y).Opacity(show)
 			sheet.Children(func() {
 				page(pg, true)
-				deckHoles(c)
-				deckShade(c, 0.32*(float32(depth)-up))
+				deckHoles(c, holes)
+				deckPaper(c, tone, deckPaperAt(float32(depth)-up, spread))
 				deckEdge(c)
 			})
 		}
@@ -401,20 +411,23 @@ func (a *app) homeDeck(c *ui.Context, now time.Time) {
 		// Rising as the page over it goes.
 		rise := float32(0)
 		if d.flipping {
-			rise = deckPeek * (1 - clamp01(d.gone))
+			rise = peek * (1 - clamp01(d.gone))
 		} else {
 			sheet.Jump("rise", 0)
 		}
-		dim := 0.32 * rise / deckPeek
 		sheet.Translate(0, rise)
 		if lift > 0.0005 {
 			sheet.TransformOrigin(0.5, origin).RotateX(deckLift(lift)).Perspective(deckDepth)
 		}
 		sheet.Children(func() {
 			page(front, false)
-			deckHoles(c)
+			deckHoles(c, holes)
+			// As the page under it, till it has risen.
+			if peek > 0 {
+				deckPaper(c, tone, deckPaperAt(rise/peek, spread))
+			}
 			// Its face turns from the light as it lifts.
-			deckShade(c, dim+0.3*lift)
+			deckShade(c, 0.3*lift)
 			deckEdge(c)
 		})
 
@@ -448,6 +461,9 @@ func (a *app) homeDeck(c *ui.Context, now time.Time) {
 				d.flipNow = true
 			}
 			ink := strip.AnimateTo("ink", 0.62+0.38*b2f(d.stripHover), ui.Animation{Duration: 140 * time.Millisecond})
+			// Its words are on the page under the front one, shown once
+			// that shows far enough.
+			ink *= clamp01((peek - deckPeek/2) / (deckPeek / 2))
 			at := slices.Index(pages, order[0]) + 1
 			strip.Children(func() { deckStrip(c, order, at, ink) })
 		}
@@ -470,7 +486,7 @@ func (a *app) homeDeck(c *ui.Context, now time.Time) {
 			leaf.Opacity(clamp01((0.97 - l) / 0.12))
 			leaf.Children(func() {
 				page(pg, true)
-				deckHoles(c)
+				deckHoles(c, holes)
 				deckShade(c, 0.3*l)
 				deckEdge(c)
 			})
@@ -555,9 +571,10 @@ func deckEdge(c *ui.Context) {
 }
 
 // deckHoles is the row of holes along the top of a page, through which
-// the pages are bound: dark, the paper's cut edge catching the light under
-// each.
-func deckHoles(c *ui.Context) {
+// the pages are bound: as dark as dark, the paper's cut edge catching the
+// light under each, faint at rest and plain as the calendar spreads.
+func deckHoles(c *ui.Context, dark float32) {
+	lip := 0.28 * dark / deckHoleOpen
 	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(2 * deckHoleY).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
 		from := r.X + dailyRadius + 12
 		span := r.W - 2*(dailyRadius+12)
@@ -567,9 +584,9 @@ func deckHoles(c *ui.Context) {
 		for i := range count {
 			x := from + float32(i)*gap
 			hole := ui.Rect{X: x - deckHoleR, Y: y - deckHoleR, W: 2 * deckHoleR, H: 2 * deckHoleR}
-			p.Fill(hole, ui.RGBA(0, 0, 0, 0.55), deckHoleR)
+			p.Fill(hole, ui.RGBA(0, 0, 0, dark), deckHoleR)
 			p.Clip(ui.Rect{X: hole.X - 1, Y: y, W: hole.W + 2, H: deckHoleR + 2}, 0, func() {
-				p.Stroke(ui.Rect{X: hole.X - 0.5, Y: hole.Y - 0.5, W: hole.W + 1, H: hole.H + 1}, white.Alpha(0.28), deckHoleR+0.5, 1)
+				p.Stroke(ui.Rect{X: hole.X - 0.5, Y: hole.Y - 0.5, W: hole.W + 1, H: hole.H + 1}, white.Alpha(lip), deckHoleR+0.5, 1)
 			})
 		}
 	})

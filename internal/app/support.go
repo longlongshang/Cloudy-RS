@@ -67,6 +67,9 @@ type supportState struct {
 	large   bool // the code shows large, in a dialog
 	shown   bool // the code is uncovered: each visit asks for it again
 	name    int  // the seat whose name, cut short in its row, shows whole
+	hall    int  // the hall the whole wall shows; 0, the one open now
+	slide   int  // the hall just picked there: -1 from the left, 1 from the right
+	arrival supportArrival
 	avatars supportAvatars
 	counts  supportCounts
 }
@@ -125,9 +128,39 @@ func supportSeats(seated []supporter) (seats, next int) {
 	return (most + supportBlock - 1) / supportBlock * supportBlock, next
 }
 
-// seatPlace is the row and the seat in it of number no, from 1.
+// seatPlace is the row and the seat of number no in its hall, from 1.
 func seatPlace(no int) (row, seat int) {
-	return (no-1)/supportRowSeats + 1, (no-1)%supportRowSeats + 1
+	i := (no - 1) % supportBlock
+	return i/supportRowSeats + 1, i%supportRowSeats + 1
+}
+
+// The wall is in halls of a hundred seats: the first hundred came first,
+// and once a hall is full it stays as it is, the next one opening.
+
+// supportHall is the hall of seat no, from 1.
+func supportHall(no int) int { return (no-1)/supportBlock + 1 }
+
+// hallFirst is the first seat of hall h.
+func hallFirst(h int) int { return (h-1)*supportBlock + 1 }
+
+// inHall is those of seated (in seat order) who sit in hall h.
+func inHall(seated []supporter, h int) []supporter {
+	var out []supporter
+	for _, s := range seated {
+		if supportHall(s.No) == h {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// hallName is 第一厅, 第二厅, …
+func hallName(h int) string {
+	digits := []string{"", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"}
+	if h >= 1 && h <= 10 {
+		return "第" + digits[h] + "厅"
+	}
+	return fmt.Sprintf("第 %d 厅", h)
 }
 
 // parseSupport reads supporters.json, dropping names left empty.

@@ -79,6 +79,10 @@ type Track struct {
 	// LocalPath is where a downloaded or otherwise local song is, rather
 	// than streamed from NetEase: its cover is a file too, in PicURL.
 	LocalPath string `json:"localPath,omitempty"`
+	// Origin is the song this one covers, where NetEase knows it (#484).
+	Origin *struct {
+		ID int64 `json:"songId"`
+	} `json:"originSongSimpleData,omitempty"`
 }
 
 // Privilege is what NetEase lets the listener signed in, or nobody, do

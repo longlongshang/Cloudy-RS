@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -52,8 +53,7 @@ var modelSources = []func(f modelFile) string{
 }
 
 // A nativeFile is a library of sherpa-onnx, or the VAD, as the app's
-// release has it gzipped (scripts/sherpa): signed, on macOS, by the app's
-// team, whose hardened runtime loads no other.
+// release has it gzipped (scripts/sherpa), as sherpa-onnx builds it.
 type nativeFile struct {
 	name, asset      string
 	size, gzSize     int64
@@ -325,11 +325,18 @@ func digest(path string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Remove removes the model and its libraries from root.
+// Remove removes the model and its libraries from root, but for the ONNX
+// Runtime, which smart transitions may use too: RemoveRuntime removes it.
 func Remove(root string) error {
 	err := os.RemoveAll(filepath.Join(root, ModelName))
-	if e := os.RemoveAll(libDir(root)); err == nil {
-		err = e
+	for _, f := range natives() {
+		if strings.Contains(f.name, "onnxruntime") {
+			continue
+		}
+		if e := os.Remove(filepath.Join(libDir(root), f.name)); e != nil && !os.IsNotExist(e) && err == nil {
+			err = e
+		}
 	}
+	os.Remove(libDir(root)) // only if it is empty now
 	return err
 }

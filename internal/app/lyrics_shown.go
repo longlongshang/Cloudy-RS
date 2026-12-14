@@ -70,10 +70,14 @@ func withoutCredits(lines []lyrics.Line) []lyrics.Line {
 	return out
 }
 
-// npLine is l as Now Playing lights it: word by word, or, with the
-// switch off, whole at once, as a line with no words.
+// npLine is l as Now Playing lights it: as far as it is sung (跟唱高亮),
+// or, with 整行亮起 on, whole at once, as a line with no words. A line
+// whose words have no times of their own, from lyrics timed only by line,
+// is lit whole too: its words share its time evenly (SpreadWords), which
+// is not where they are sung, and lit as they were it showed the singing
+// where it was not.
 func (a *app) npLine(l lyrics.Line) lyrics.Line {
-	if a.settings.NpWholeLines {
+	if a.settings.NpWholeLines || !l.Timed {
 		l.Words = nil
 	}
 	return l

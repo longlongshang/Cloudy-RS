@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -148,28 +149,7 @@ var silkTones = [5]float64{0.12, 0.26, 0.35, 0.45, 0.74}
 // silk asks. A cover of fewer colors has the others turned from its own,
 // one of none from tint.
 func silkColors(tint ui.Color, pal []ui.Color) (deep ui.Color, cs [4]ui.Color) {
-	ground := tint
-	var more []ui.Color
-	if len(pal) > 0 {
-		ground, more = pal[0], pal[1:]
-	}
-	// The ground: the cover's, if it has a color, else its most vivid.
-	gh, gs, _ := hsv(float64(ground.R)/255, float64(ground.G)/255, float64(ground.B)/255)
-	if gs < 0.15 {
-		gh, gs, _ = hsv(float64(tint.R)/255, float64(tint.G)/255, float64(tint.B)/255)
-	}
-	if len(more) == 0 {
-		more = []ui.Color{tint}
-	}
-	// Too few: the next turned from the ones there are, by turns warmer
-	// and cooler.
-	turns := [...]float64{28, -32, 16}
-	base := len(more)
-	for i := 0; len(more) < 4; i++ {
-		src := more[i%base]
-		h, s, v := hsv(float64(src.R)/255, float64(src.G)/255, float64(src.B)/255)
-		more = append(more, hsvColor(turnHue(h, turns[i%len(turns)]), s, v))
-	}
+	gh, gs, more := coverColors(tint, pal, 4)
 	deep = silkTone(hsvColor(gh, min(gs, 0.75), 1), silkTones[0])
 	// The finest strand is the lightest of them, whitened.
 	lightest := 0
@@ -183,6 +163,33 @@ func silkColors(tint ui.Color, pal []ui.Color) (deep ui.Color, cs [4]ui.Color) {
 	}
 	cs[3] = silkTone(more[lightest].Mix(ui.RGB(255, 255, 255), 0.35), silkTones[4])
 	return deep, cs
+}
+
+// coverColors returns, for a cover of tint whose colors are pal
+// (coverPalette's, its ground first, or none), the hue and saturation of
+// its ground, the cover's own if it has a color, else tint's; and at least
+// n of its other colors, those it has and, too few, the next turned from
+// them by turns warmer and cooler, tint's for a cover of none.
+func coverColors(tint ui.Color, pal []ui.Color, n int) (gh, gs float64, more []ui.Color) {
+	ground := tint
+	if len(pal) > 0 {
+		ground, more = pal[0], slices.Clone(pal[1:])
+	}
+	gh, gs, _ = hsv(float64(ground.R)/255, float64(ground.G)/255, float64(ground.B)/255)
+	if gs < 0.15 {
+		gh, gs, _ = hsv(float64(tint.R)/255, float64(tint.G)/255, float64(tint.B)/255)
+	}
+	if len(more) == 0 {
+		more = []ui.Color{tint}
+	}
+	turns := [...]float64{28, -32, 16}
+	base := len(more)
+	for i := 0; len(more) < n; i++ {
+		src := more[i%base]
+		h, s, v := hsv(float64(src.R)/255, float64(src.G)/255, float64(src.B)/255)
+		more = append(more, hsvColor(turnHue(h, turns[i%len(turns)]), s, v))
+	}
+	return gh, gs, more
 }
 
 // silkTone returns c made as light as lum, keeping its hue; its color,

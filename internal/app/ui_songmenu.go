@@ -127,14 +127,7 @@ func (a *app) nextActions(song netease.Track) []menuAction {
 		return nil
 	}
 	on := a.pl.Again()
-	return []menuAction{{label: "再听一遍", icon: iconRepeat1, checked: on, do: func() {
-		a.pl.SetAgain(!on)
-		a.toast = "这首播完再听一遍"
-		if on {
-			a.toast = "播完不再重听"
-		}
-		a.redraw()
-	}}}
+	return []menuAction{{label: "再听一遍", icon: iconRepeat1, checked: on, do: a.toggleAgain}}
 }
 
 // togetherAction is 一起听 in the menu of song: it opens the panel, to

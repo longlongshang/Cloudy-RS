@@ -125,11 +125,11 @@ func TestGlowOnlyWhereSung(t *testing.T) {
 		{Text: "do the stars", Start: 6 * time.Second, End: 8 * time.Second},
 	}}
 	frame := func(line lyrics.Line) *image.RGBA {
-		a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white}
+		a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white, sweepPosFixed: 3 * time.Second}
 		tt := ui.NewTester(func(c *ui.Context) {
 			c.Root().Background(ui.RGB(0, 0, 0))
 			ui.Box(c).Absolute().Left(20).Top(20).Width(500).Height(100).Children(func() {
-				a.lineGlow(c, line, 3*time.Second, linesStyle{size: 40, weight: 800, lineHeight: 1.25})
+				a.lineGlow(c, line, linesStyle{size: 40, weight: 800, lineHeight: 1.25})
 			})
 		}, 600, 160)
 		return tt.Image()
@@ -153,5 +153,125 @@ func TestGlowOnlyWhereSung(t *testing.T) {
 	}
 	if !lit {
 		t.Fatal("the word already sung did not glow")
+	}
+}
+
+// The glow is brightest where the line is sung, and fades behind it (#354).
+func TestGlowTrailsTheSinging(t *testing.T) {
+	sweepShaderAlways = true
+	defer func() { sweepShaderAlways = false }()
+	line := lyrics.Line{At: 0, End: 4 * time.Second, Text: "WWWWWWWWWWWW", Timed: true, Words: []lyrics.Word{
+		{Text: "WWWWWWWWWWWW", Start: 0, End: 4 * time.Second},
+	}}
+	a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white, sweepPosFixed: 3 * time.Second}
+	st := linesStyle{size: 40, weight: 800, lineHeight: 1.25}
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(ui.RGB(0, 0, 0))
+		ui.Box(c).Absolute().Left(20).Top(20).Width(600).Height(100).Children(func() {
+			a.lineGlow(c, line, st)
+		})
+	}, 640, 160)
+	img := tt.Image()
+	lay := a.sweepLaid[0]
+	brightest := func(x0, x1 float32) uint8 {
+		var m uint8
+		for y := 20; y < 20+int(lay.h); y++ {
+			for x := 20 + int(x0); x < 20+int(x1); x++ {
+				m = max(m, img.RGBAAt(x, y).R)
+			}
+		}
+		return m
+	}
+	near, far := brightest(lay.w*0.6, lay.w*0.72), brightest(lay.w*0.02, lay.w*0.14)
+	if far == 0 || near <= far+8 {
+		t.Errorf("glow by the singing %d, far behind it %d; want it brighter by the singing, and some behind", near, far)
+	}
+}
+
+// The light is lit a blur short of the singing: blurred, it spread ahead
+// of the line lit onto glyphs not sung yet.
+func TestGlowNotAheadOfTheLine(t *testing.T) {
+	sweepShaderAlways = true
+	defer func() { sweepShaderAlways = false }()
+	line := lyrics.Line{At: 0, End: 9 * time.Second, Text: "WWWWWWWWWWWW", Timed: true, Words: []lyrics.Word{
+		{Text: "WWWWWWWWWWWW", Start: 0, End: 4 * time.Second},
+	}}
+	a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white, sweepPosFixed: 2 * time.Second}
+	st := linesStyle{size: 40, weight: 800, lineHeight: 1.25}
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(ui.RGB(0, 0, 0))
+		ui.Box(c).Absolute().Left(20).Top(20).Width(600).Height(100).Children(func() {
+			a.lineGlow(c, line, st)
+		})
+	}, 640, 160)
+	img := tt.Image()
+	lay := a.sweepLaid[0]
+	_, at := lay.sweepTo(0, 0.5)
+	light := func(x0, x1 float32) int {
+		n := 0
+		for y := 20; y < 20+int(lay.h); y++ {
+			for x := 20 + int(x0); x < 20+int(x1); x++ {
+				n += int(img.RGBAAt(x, y).R)
+			}
+		}
+		return n
+	}
+	// A fifth of a size ahead of the singing, and as much behind it a
+	// fifth further back: lit to the singing, it was a quarter as bright
+	// ahead as behind.
+	ahead, behind := light(at, at+st.size/5), light(at-st.size*2/5, at-st.size/5)
+	if behind == 0 || ahead*5 > behind {
+		t.Errorf("light ahead of the singing %d, behind it %d; want under a fifth of behind", ahead, behind)
+	}
+}
+
+// A line coming in to be sung brings its light in with it, on its own
+// curve: built only then, the light showed at once, at full, while the
+// line was still faint, and lit ahead of it.
+func TestGlowComesInWithTheLine(t *testing.T) {
+	words := func(at time.Duration, text ...string) []lyrics.Word {
+		w := make([]lyrics.Word, len(text))
+		for i, s := range text {
+			w[i] = lyrics.Word{Text: s, Start: at + time.Duration(i)*time.Second, End: at + time.Duration(i+1)*time.Second}
+		}
+		return w
+	}
+	glow := func(after time.Duration) int {
+		shot := func(light bool) (*image.RGBA, ui.Rect) {
+			a := newTestApp()
+			a.settings.NpLight, a.settings.GlowLevel = light, 0.5
+			a.pl.Cue([]netease.Track{{ID: 1, Name: "chaotic", Duration: 180000}})
+			a.pl.SetLyrics([]lyrics.Line{
+				{At: 0, End: 9 * time.Second, Text: "前一句歌词", Timed: true, Words: words(0, "前一", "句歌词")},
+				{At: 10 * time.Second, End: 40 * time.Second, Text: "谁知道这份渴望", Timed: true, Words: words(10*time.Second, "谁知道", "这份", "渴望")},
+			})
+			a.pl.Seek(time.Second)
+			a.nowPlaying = true
+			tt := ui.NewTester(a.view, 1100, 760)
+			tt.SetDark(true)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			a.pl.Seek(10500 * time.Millisecond)
+			tt.Frame()
+			tt.Advance(after)
+			tt.Frame()
+			r, _ := tt.Find("谁知道这份渴望")
+			return tt.Image(), r
+		}
+		lit, r := shot(true)
+		dark, _ := shot(false)
+		n := 0
+		for y := int(r.Y); y < int(r.Y+r.H); y++ {
+			for x := int(r.X); x < int(r.X+r.W); x++ {
+				d := int(lit.RGBAAt(x, y).R) - int(dark.RGBAAt(x, y).R)
+				n += max(d, -d)
+			}
+		}
+		return n
+	}
+	early, late := glow(40*time.Millisecond), glow(2*time.Second)
+	if late == 0 || early*2 > late {
+		t.Errorf("light 40 ms into the line %d, 2 s into it %d; want it coming in, under half", early, late)
 	}
 }

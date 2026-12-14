@@ -34,11 +34,14 @@ type nameDialog struct {
 	busy   bool            // NetEase is making the playlist
 }
 
-// deleteDialog asks whether to delete one of the listener's playlists.
+// deleteDialog asks whether to delete a playlist or remove songs from it.
 type deleteDialog struct {
-	open bool
-	id   int64
-	name string
+	open  bool
+	id    int64
+	name  string
+	songs []int64
+	gen   int
+	busy  bool
 }
 
 // editable returns the listener's playlist id if they may edit its songs
@@ -135,8 +138,9 @@ func (a *app) setSaved(pl netease.Playlist, save bool, at int) int {
 
 // loadMine loads the playlists the listener uid made and saved.
 func (a *app) loadMine(uid int64) {
+	fetch := fetchPersonalPlaylists
 	go func() {
-		made, saved, err := netease.UserPlaylists(uid)
+		made, saved, err := fetch(uid)
 		a.post(func() {
 			if err == nil && a.profile != nil && a.profile.UserID == uid {
 				a.mine, a.saved = made, saved
@@ -410,6 +414,45 @@ func (a *app) removeFrom(pid int64, tr *netease.Track) {
 	}()
 }
 
+// postPlaylistRemoval hands the result back to the view; headless tests
+// take the callback themselves.
+var postPlaylistRemoval = (*app).post
+
+// removeChosen removes all the songs named in the dialog in one request.
+func (a *app) removeChosen() {
+	d := &a.deleting
+	id, ids, gen := d.id, d.songs, d.gen
+	d.busy = true
+	remove, post := removeFromPlaylist, postPlaylistRemoval
+	go func() {
+		err := remove(id, ids...)
+		post(a, func() {
+			if gen != a.accountGen {
+				return
+			}
+			d.busy = false
+			if err != nil {
+				a.toast = "移除失败，请稍后再试"
+				return
+			}
+			d.open = false
+			if pl := a.playlists[id]; pl != nil {
+				removed := make(map[int64]bool, len(ids))
+				for _, song := range ids {
+					removed[song] = true
+				}
+				// A new list: the player may be playing the old one.
+				pl.Tracks = slices.DeleteFunc(slices.Clone(pl.Tracks), func(t netease.Track) bool { return removed[t.ID] })
+			}
+			if a.batchActive(id) {
+				a.cancelBatch()
+			}
+			a.say("playlist-remove", fmt.Sprintf("已从歌单移除 %d 首", len(ids)))
+			a.loadMine(a.profile.UserID)
+		})
+	}()
+}
+
 // playlistActions are the actions of a song's menu that put it in the
 // listener's playlists, or take it out of pid, the one it is listed in, if
 // set.
@@ -468,24 +511,48 @@ func (a *app) playlistNameDialog(c *ui.Context) {
 	})
 }
 
-// deletePlaylistDialog asks whether to delete a playlist, which can't be
-// undone.
+// deletePlaylistDialog asks before a playlist or its songs are removed.
 func (a *app) deletePlaylistDialog(c *ui.Context) {
 	d := &a.deleting
-	a.dialog(c, "playlist-delete", 0.35, &d.open, func(panel ui.Element) {
+	removing := len(d.songs) > 0
+	if removing && d.gen != a.accountGen {
+		d.open, d.busy = false, false
+	}
+	open := d.open
+	a.dialog(c, "playlist-delete", 0.35, &open, func(panel ui.Element) {
 		a.dialogPane(panel, 26, false)
 		ink := a.inkOn(false)
-		panel.Width(400).TextColor(ink.text)
-		dialogHeader(c, ink, "删除歌单", "确定删除歌单“"+d.name+"”吗？删除后无法恢复。", func() { d.open = false })
-		dialogFooter(c, func() {
-			if settingButton(c.Key("cancel"), ink, "取消", nil, false, false).Clicked() {
+		width := float32(400)
+		title, body, label := "删除歌单", "确定删除歌单“"+d.name+"”吗？删除后无法恢复。", "删除"
+		if removing {
+			width = 420
+			title, body, label = "从歌单移除", fmt.Sprintf("确定从歌单移除选中的 %d 首吗？", len(d.songs)), "确认移除"
+		}
+		if d.busy {
+			label = "正在移除…"
+		}
+		panel.Width(width).TextColor(ink.text)
+		dialogHeader(c, ink, title, body, func() {
+			if !d.busy {
 				d.open = false
 			}
-			if dangerButton(c.Key("ok"), "删除", iconTrash, false).Clicked() {
-				a.deleteChosen()
+		})
+		dialogFooter(c, func() {
+			if settingButton(c.Key("cancel"), ink, "取消", nil, d.busy, false).Clicked() {
+				d.open = false
+			}
+			if dangerButton(c.Key("ok"), label, iconTrash, !d.open || d.busy).Clicked() {
+				if removing {
+					a.removeChosen()
+				} else {
+					a.deleteChosen()
+				}
 			}
 		})
 	})
+	if !open && !d.busy {
+		d.open = false
+	}
 }
 
 // playlistMenu is what can be done with a playlist of the listener's.

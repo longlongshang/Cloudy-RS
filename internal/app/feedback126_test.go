@@ -3,6 +3,8 @@ package app
 import (
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // Now Playing has a button for full screen, beside the window's buttons.
@@ -59,13 +61,18 @@ func TestChosenAccent(t *testing.T) {
 	}
 }
 
-// Closing Now Playing leaves full screen.
-func TestClosingNowPlayingLeavesFullScreen(t *testing.T) {
+// Full screen is the window's, not Now Playing's: closing Now Playing
+// leaves it, and Escape takes it out from any page.
+func TestFullScreenOutsideNowPlaying(t *testing.T) {
 	a, tt, _ := coverApp(t)
 	a.npFull = true // as setNpFull would, with a window
 	a.nowPlaying = false
 	tt.Frame()
+	if !a.npFull {
+		t.Fatal("full screen left with Now Playing closed")
+	}
+	tt.Key(0, ui.KeyEscape)
 	if a.npFull {
-		t.Fatal("still full screen with Now Playing closed")
+		t.Fatal("Escape stayed in full screen outside Now Playing")
 	}
 }

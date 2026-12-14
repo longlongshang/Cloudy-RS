@@ -1,17 +1,20 @@
-// Command icon makes the app's icons from icon/cat.webp, the artwork of
-// Cloudy's cat (1.3.12): a rounded square on black. It cuts the square out
-// along its own edge, measured ray by ray, and writes every icon the app,
-// its packages and its website use:
+// Command icon draws Cloudy's icons from the shape and colours in
+// internal/cloudmark (the C with a cloud in it, 2026-12-09):
 //
-//   - resources/icon.png and icon-dev.png, the icon of Windows, Linux and
-//     older macOS, on the 944 of 1024 the icon had before;
-//   - icon/AppIcon.icon/Assets/cat.png, the art full bleed, its corners
-//     filled from inside, for the Icon Composer document of macOS 26;
-//   - internal/app/brand: icon.png (the about card, the start) and mascot.png, the
-//     cat's face in a circle, where a page has nothing to show;
-//   - internal/app/tray: tray.png and tray-template.png, drawn here, a cat's
-//     head for the macOS menu bar;
+//   - resources/icon.png, the icon of Windows, Linux and older macOS, on
+//     the 944 of 1024 macOS icons keep; resources/icon-dev.png, the warm
+//     one, for builds that are not the release;
+//   - icon/AppIcon.icon/Assets/cloudy.png, the art full bleed, for the Icon
+//     Composer document of macOS 26;
+//   - internal/app/brand: icon-<look>.png for every look the settings offer
+//     and the warm ones (the about card, the start, the window's icon);
+//   - internal/app/tray: the C alone, black and white for the notification
+//     area as the taskbar is light or dark, and black as the menu bar's
+//     template on macOS;
 //   - website/public: icon.png and favicon.png.
+//
+// Every size is the same drawing scaled: the small ones too (24 px looks
+// like 36 px, as the owner asked).
 //
 // Run it from the repository root: go run ./icon
 package main
@@ -21,12 +24,10 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"math"
 	"os"
+	"strconv"
 
-	xdraw "golang.org/x/image/draw"
-	"golang.org/x/image/vector"
-	"golang.org/x/image/webp"
+	"netease-music-mygo/internal/cloudmark"
 )
 
 func must(err error) {
@@ -39,229 +40,93 @@ func save(name string, img image.Image) {
 	f, err := os.Create(name)
 	must(err)
 	must(png.Encode(f, img))
-	f.Close()
+	must(f.Close())
 	fmt.Println(name)
 }
 
-var src *image.RGBA
-var N int
-
-func isBlack(x, y int) bool {
-	c := src.RGBAAt(x, y)
-	return int(c.R)+int(c.G)+int(c.B) < 3*50
+func hex(s string) [3]float64 {
+	v, err := strconv.ParseUint(s[1:], 16, 32)
+	must(err)
+	return [3]float64{float64(v >> 16), float64(v >> 8 & 255), float64(v & 255)}
 }
 
-// boundary distance from centre along angle th where art begins (from outside).
-func edge(th float64) float64 {
-	h := float64(N) / 2
-	for r := h * 1.45; r > 0; r -= 0.25 {
-		x, y := h+r*math.Cos(th), h+r*math.Sin(th)
-		ix, iy := int(x), int(y)
-		if ix < 0 || iy < 0 || ix >= N || iy >= N {
-			continue
-		}
-		if !isBlack(ix, iy) {
-			return r
+// paint is the colour of stops at t, 0 to 1, in sRGB as the design was.
+func paint(stops []string, t float64) [3]float64 {
+	if len(stops) == 1 {
+		return hex(stops[0])
+	}
+	f := t * float64(len(stops)-1)
+	i := min(int(f), len(stops)-2)
+	a, b, k := hex(stops[i]), hex(stops[i+1]), f-float64(i)
+	return [3]float64{a[0] + (b[0]-a[0])*k, a[1] + (b[1]-a[1])*k, a[2] + (b[2]-a[2])*k}
+}
+
+// icon draws a look at size, the design placed by at; full bleed fills
+// the whole square with the tile's colours instead of its rounded square.
+func icon(l cloudmark.Look, size int, at cloudmark.Place, fullBleed bool) *image.NRGBA {
+	tile := cloudmark.Cover(cloudmark.Tile(), size, at)
+	mark := cloudmark.Cover(cloudmark.Mark(), size, at)
+	out := image.NewNRGBA(image.Rect(0, 0, size, size))
+	// The gradients run over their boxes: the tile's square, the disc's.
+	tb := [4]float64{cloudmark.TileX, cloudmark.TileX, cloudmark.TileW, cloudmark.TileW}
+	mb := [4]float64{cloudmark.CX - cloudmark.R, cloudmark.CY - cloudmark.R, 2 * cloudmark.R, 2 * cloudmark.R}
+	for y := range size {
+		for x := range size {
+			u, v := (float64(x)+.5-at.OffX)/at.Scale, (float64(y)+.5-at.OffY)/at.Scale
+			ta := float64(tile.AlphaAt(x, y).A) / 255
+			if fullBleed {
+				ta = 1
+			}
+			ma := float64(mark.AlphaAt(x, y).A) / 255
+			if ta == 0 && ma == 0 {
+				continue
+			}
+			tc := paint(l.Tile, cloudmark.GradientAt(u, v, tb[0], tb[1], tb[2], tb[3]))
+			mc := paint(l.Mark, cloudmark.GradientAt(u, v, mb[0], mb[1], mb[2], mb[3]))
+			// The mark over the tile.
+			a := ma + ta*(1-ma)
+			var c [3]float64
+			for i := range c {
+				c[i] = (mc[i]*ma + tc[i]*ta*(1-ma)) / a
+			}
+			out.SetNRGBA(x, y, color.NRGBA{uint8(c[0] + .5), uint8(c[1] + .5), uint8(c[2] + .5), uint8(a*255 + .5)})
 		}
 	}
-	return 0
+	return out
+}
+
+// glyph is the C alone in one colour, filling size but for pad pixels.
+func glyph(size int, pad float64, c color.NRGBA) *image.NRGBA {
+	s := (float64(size) - 2*pad) / (2 * cloudmark.R)
+	at := cloudmark.Place{Scale: s, OffX: float64(size)/2 - cloudmark.CX*s, OffY: float64(size)/2 - cloudmark.CY*s}
+	m := cloudmark.Cover(cloudmark.Mark(), size, at)
+	out := image.NewNRGBA(m.Bounds())
+	for i, a := range m.Pix {
+		out.Pix[i*4], out.Pix[i*4+1], out.Pix[i*4+2], out.Pix[i*4+3] = c.R, c.G, c.B, uint8(int(a)*int(c.A)/255)
+	}
+	return out
 }
 
 func main() {
-	f, err := os.Open("icon/cat.webp")
-	must(err)
-	im, err := webp.Decode(f)
-	must(err)
-	N = im.Bounds().Dx()
-	src = image.NewRGBA(image.Rect(0, 0, N, N))
-	xdraw.Draw(src, src.Bounds(), im, image.Point{}, xdraw.Src)
-	h := float64(N) / 2
+	big := icon(cloudmark.Gradient, 1024, cloudmark.OnGrid(1024, 944), false)
+	save("resources/icon.png", big)
+	save("resources/icon-dev.png", icon(cloudmark.Test, 1024, cloudmark.OnGrid(1024, 944), false))
+	save("website/public/icon.png", big)
+	save("website/public/favicon.png", icon(cloudmark.Gradient, 128, cloudmark.OnGrid(128, 128), false))
+	bleed := 1024 / cloudmark.TileW
+	save("icon/AppIcon.icon/Assets/cloudy.png", icon(cloudmark.Gradient, 1024, cloudmark.Place{Scale: bleed, OffX: -cloudmark.TileX * bleed, OffY: -cloudmark.TileX * bleed}, true))
 
-	// The boundary measured along rays, every 0.05 degree, smoothed.
-	const steps = 7200
-	rad := make([]float64, steps)
-	for i := range rad {
-		rad[i] = edge(2 * math.Pi * float64(i) / steps)
-	}
-	sm := make([]float64, steps)
-	for i := range sm {
-		var v []float64
-		for d := -60; d <= 60; d++ {
-			v = append(v, rad[(i+d+steps)%steps])
-		}
-		// a low percentile: the edge where art surely is
-		for a := 1; a < len(v); a++ {
-			for b := a; b > 0 && v[b] < v[b-1]; b-- {
-				v[b], v[b-1] = v[b-1], v[b]
-			}
-		}
-		sm[i] = v[len(v)/4]
-	}
-	edgeAt := func(x, y float64) (float64, float64) {
-		dx, dy := x-h, y-h
-		th := math.Atan2(dy, dx)
-		if th < 0 {
-			th += 2 * math.Pi
-		}
-		f := th / (2 * math.Pi) * steps
-		i := int(f) % steps
-		t := f - math.Floor(f)
-		r := sm[i]*(1-t) + sm[(i+1)%steps]*t
-		return math.Hypot(dx, dy), r
-	}
-	const inset = 3.0
-	mask := image.NewAlpha(src.Bounds())
-	for y := 0; y < N; y++ {
-		for x := 0; x < N; x++ {
-			d, r := edgeAt(float64(x)+.5, float64(y)+.5)
-			v := (r - inset - d) + .5 // 1px ramp
-			if v < 0 {
-				v = 0
-			}
-			if v > 1 {
-				v = 1
-			}
-			mask.Pix[y*N+x] = uint8(v*255 + .5)
-		}
-	}
-	// Full-bleed: outside the mask takes the colour of the art inside.
-	full := image.NewRGBA(src.Bounds())
-	known := make([]bool, N*N)
-	for y := 0; y < N; y++ {
-		for x := 0; x < N; x++ {
-			if d, r := edgeAt(float64(x)+.5, float64(y)+.5); d <= r-inset-1.5 {
-				full.SetRGBA(x, y, src.RGBAAt(x, y))
-				known[y*N+x] = true
-			}
-		}
-	}
-	for pass := 0; pass < 400; pass++ {
-		var add []int
-		var cols []color.RGBA
-		for y := 0; y < N; y++ {
-			for x := 0; x < N; x++ {
-				if known[y*N+x] {
-					continue
-				}
-				var r, g, b, n int
-				for dy := -1; dy <= 1; dy++ {
-					for dx := -1; dx <= 1; dx++ {
-						xx, yy := x+dx, y+dy
-						if xx < 0 || yy < 0 || xx >= N || yy >= N || !known[yy*N+xx] {
-							continue
-						}
-						c := full.RGBAAt(xx, yy)
-						r, g, b, n = r+int(c.R), g+int(c.G), b+int(c.B), n+1
-					}
-				}
-				if n > 0 {
-					add = append(add, y*N+x)
-					cols = append(cols, color.RGBA{uint8(r / n), uint8(g / n), uint8(b / n), 255})
-				}
-			}
-		}
-		if len(add) == 0 {
-			break
-		}
-		for i, p := range add {
-			known[p] = true
-			full.SetRGBA(p%N, p/N, cols[i])
-		}
-	}
-	// Masked icon: art with alpha.
-	cut := image.NewNRGBA(src.Bounds())
-	for i := 0; i < N*N; i++ {
-		c := full.Pix[i*4 : i*4+4]
-		copy(cut.Pix[i*4:], c)
-		cut.Pix[i*4+3] = mask.Pix[i]
+	for name, l := range map[string]cloudmark.Look{
+		"gradient": cloudmark.Gradient, "gradient-dark": cloudmark.GradientDark,
+		"solid": cloudmark.Solid, "solid-dark": cloudmark.SolidDark,
+		"test": cloudmark.Test, "test-dark": cloudmark.TestDark,
+	} {
+		save("internal/app/brand/icon-"+name+".png", icon(l, 512, cloudmark.OnGrid(512, 472), false))
 	}
 
-	scaled := func(img image.Image, size, content int) *image.RGBA {
-		out := image.NewRGBA(image.Rect(0, 0, size, size))
-		off := (size - content) / 2
-		xdraw.CatmullRom.Scale(out, image.Rect(off, off, off+content, off+content), img, img.Bounds(), xdraw.Over, nil)
-		return out
-	}
-	full1024 := image.NewRGBA(image.Rect(0, 0, 1024, 1024))
-	xdraw.CatmullRom.Scale(full1024, full1024.Bounds(), full, full.Bounds(), xdraw.Src, nil)
-	save("icon/AppIcon.icon/Assets/cat.png", full1024)
-	icon := scaled(cut, 1024, 944)
-	save("resources/icon.png", icon)
-	save("resources/icon-dev.png", icon)
-	save("website/public/icon.png", icon)
-	save("website/public/favicon.png", scaled(cut, 128, 128))
-	save("internal/app/brand/icon.png", scaled(cut, 512, 472))
-	save("internal/app/tray/tray.png", scaled(cut, 64, 60))
+	black, white := color.NRGBA{0x1b, 0x1b, 0x1f, 255}, color.NRGBA{255, 255, 255, 255}
+	save("internal/app/tray/tray-light.png", glyph(64, 3, black))
+	save("internal/app/tray/tray-dark.png", glyph(64, 3, white))
+	save("internal/app/tray/tray-template.png", glyph(36, 2, color.NRGBA{0, 0, 0, 255}))
 
-	const ss = 4
-	// Mascot: a round crop of the cat's face.
-	mcx, mcy, mr := 505.0*float64(N)/1254, 850.0*float64(N)/1254, 395.0*float64(N)/1254
-	ms := int(2 * mr)
-	m := image.NewNRGBA(image.Rect(0, 0, ms, ms))
-	for y := 0; y < ms; y++ {
-		for x := 0; x < ms; x++ {
-			sx, sy := int(mcx-mr)+x, int(mcy-mr)+y
-			c := full.RGBAAt(sx, sy)
-			in := 0
-			for j := 0; j < ss; j++ {
-				for i := 0; i < ss; i++ {
-					dx := float64(x) + (float64(i)+.5)/ss - mr
-					dy := float64(y) + (float64(j)+.5)/ss - mr
-					if dx*dx+dy*dy <= mr*mr {
-						in++
-					}
-				}
-			}
-			m.SetNRGBA(x, y, color.NRGBA{c.R, c.G, c.B, uint8(in * 255 / (ss * ss))})
-		}
-	}
-	save("internal/app/brand/mascot.png", scaled(m, 256, 256))
-
-	// Tray template for the macOS menu bar: a cat's head, black.
-	const T = 36
-	z := vector.NewRasterizer(T, T)
-	k := float32(T) / 36
-	// head: ellipse via bezier approximations
-	ell := func(cx, cy, rx, ry float32) {
-		const c = 0.5523
-		z.MoveTo(cx+rx, cy)
-		z.CubeTo(cx+rx, cy+ry*c, cx+rx*c, cy+ry, cx, cy+ry)
-		z.CubeTo(cx-rx*c, cy+ry, cx-rx, cy+ry*c, cx-rx, cy)
-		z.CubeTo(cx-rx, cy-ry*c, cx-rx*c, cy-ry, cx, cy-ry)
-		z.CubeTo(cx+rx*c, cy-ry, cx+rx, cy-ry*c, cx+rx, cy)
-		z.ClosePath()
-	}
-	ell(18*k, 22*k, 13*k, 10.5*k)
-	// ears
-	z.MoveTo(5.6*k, 19*k)
-	z.LineTo(6.8*k, 4.6*k)
-	z.LineTo(14.8*k, 12.6*k)
-	z.ClosePath()
-	z.MoveTo(30.4*k, 19*k)
-	z.LineTo(21.2*k, 12.6*k)
-	z.LineTo(29.2*k, 4.6*k)
-	z.ClosePath()
-	al := image.NewAlpha(image.Rect(0, 0, T, T))
-	z.Draw(al, al.Bounds(), image.Opaque, image.Point{})
-	// eyes cut out
-	e := vector.NewRasterizer(T, T)
-	ellE := func(cx, cy, rx, ry float32) {
-		const c = 0.5523
-		e.MoveTo(cx+rx, cy)
-		e.CubeTo(cx+rx, cy+ry*c, cx+rx*c, cy+ry, cx, cy+ry)
-		e.CubeTo(cx-rx*c, cy+ry, cx-rx, cy+ry*c, cx-rx, cy)
-		e.CubeTo(cx-rx, cy-ry*c, cx-rx*c, cy-ry, cx, cy-ry)
-		e.CubeTo(cx+rx*c, cy-ry, cx+rx, cy-ry*c, cx+rx, cy)
-		e.ClosePath()
-	}
-	ellE(13.2*k, 21.5*k, 2.1*k, 2.6*k)
-	ellE(22.8*k, 21.5*k, 2.1*k, 2.6*k)
-	eye := image.NewAlpha(image.Rect(0, 0, T, T))
-	e.Draw(eye, eye.Bounds(), image.Opaque, image.Point{})
-	tt := image.NewNRGBA(image.Rect(0, 0, T, T))
-	for i := range al.Pix {
-		v := int(al.Pix[i]) * (255 - int(eye.Pix[i])) / 255
-		tt.Pix[i*4+3] = uint8(v)
-	}
-	save("internal/app/tray/tray-template.png", tt)
 }

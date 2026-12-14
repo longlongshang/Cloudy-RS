@@ -204,3 +204,44 @@ func TestDeskScrollFadesAsOne(t *testing.T) {
 		}
 	}
 }
+
+// Standing, an English line too tall for its column slides, its words
+// lying on their side, through the effect that fades it: there they showed
+// nothing, only the translation beside them, the line turned off the
+// effect's layer (a listener, 1.4.6, with the lyrics made larger).
+func TestDeskStandingLatinShows(t *testing.T) {
+	deskEffectAlways = true
+	defer func() { deskEffectAlways = false }()
+	for _, scale := range []float64{1, 1.5} {
+		a := newTestApp()
+		a.settings = defaultSettings()
+		a.settings.DeskLyrics, a.settings.DeskVertical, a.settings.DeskTrans = true, true, true
+		a.settings.DeskScale = scale
+		a.motion = motionOff
+		a.desk.vertical = true
+		a.pl.Cue([]netease.Track{{ID: 1, Name: "歌", Duration: 200000}})
+		a.pl.SetLyrics([]lyrics.Line{{At: 0, End: 8 * time.Second, Text: "I just wanna hold you tight tonight", Translation: "我只想今晚紧紧抱着你"}, {At: 100 * time.Second, Text: "b"}})
+		tt := ui.NewTester(a.deskView, deskVW, deskVH)
+		a.pl.Hold(3 * time.Second)
+		tt.Advance(2 * time.Second)
+		tt.Frame()
+		tt.Frame()
+		if main, _ := a.deskLines(); !main.scroll {
+			t.Fatalf("at %v the line does not slide", scale)
+		}
+		room := a.deskSlider.room
+		img := tt.Image()
+		// How much of the column is the line's ink, as light as it is.
+		lit := 0
+		for x := int(room.X); x < int(room.X+room.W); x++ {
+			for y := int(room.Y + room.H/4); y < int(room.Y+room.H*3/4); y++ {
+				if c := img.RGBAAt(x, y); c.A > 200 && c.G > 120 {
+					lit++
+				}
+			}
+		}
+		if lit < 200 {
+			t.Errorf("at %v the line standing shows %d light pixels in its column %+v", scale, lit, room)
+		}
+	}
+}

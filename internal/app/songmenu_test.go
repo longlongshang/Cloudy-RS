@@ -66,9 +66,14 @@ func TestSongMenuPlaylists(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(tt)
-	if err := tt.Click("添加到歌单"); err != nil {
-		t.Fatal(err)
+	// The menu's row, under 下载歌词: by the heart, Now Playing has a
+	// button of the same name (#403), which comes first.
+	above, ok1 := tt.Find("下载到本机")
+	lyrics, ok2 := tt.Find("下载歌词")
+	if !ok1 || !ok2 {
+		t.Fatalf("the menu shows %q", tt.Texts())
 	}
+	tt.ClickAt(lyrics.X+lyrics.W/2, lyrics.Y+lyrics.H/2+(lyrics.Y-above.Y))
 	tt.Frame()
 	if !tt.HasText("钢琴曲") || tt.HasText("复制歌名") {
 		t.Errorf("the playlists are not all it shows: %q", tt.Texts())
