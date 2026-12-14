@@ -10,8 +10,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 
 
 | 渠道 | `version` 示例 | Release Tag | GitHub 发布选项 |
 | --- | --- | --- | --- |
-| 稳定版 | `1.4.6.2` | `v1.4.6.2-apple-lyrics` | 正式发布 |
-| 预览版 | `1.4.7-preview.1` | `v1.4.7-preview.1-apple-lyrics` | 勾选 Pre-release 后发布 |
+| 稳定版 | `1.5.1` | `v1.5.1-apple-lyrics` | 正式发布 |
+| 预览版 | `1.5.5-preview.1` | `v1.5.5-preview.1-apple-lyrics` | 勾选 Pre-release 后发布 |
 
 版本可以是三段或四段数字。预览渠道同时接收较新的正式版。切回稳定渠道时，只提供 `1.4.6.1` 起已切换到歌词版更新源的构建。上传脚本生成的两个文件，保留原文件名：
 
