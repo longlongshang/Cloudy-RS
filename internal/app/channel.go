@@ -11,18 +11,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Cloudy comes out on two channels: releases (1.4.5), and previews of the
-// next one (1.4.5-preview.7), which preview.yml makes of main. The version
-// they lead to is in NEXT_VERSION, left far enough that a fix of the
-// release before (1.4.3) comes before it.
-
 // channelPreview is settings.UpdateChannel's value for the previews; empty
 // is the releases.
 const channelPreview = "preview"
-
-// previewTag is the release that holds the manifests of the newest preview,
-// put over those before: its address stays, so mirrors carry it.
-const previewTag = "preview"
 
 // channelChoice is a channel as the listener chooses it.
 type channelChoice struct{ channel, label, about string }
@@ -40,31 +31,32 @@ func updateChannels() []channelChoice {
 var previewsHere = runtime.GOOS == "windows"
 
 // updatesEnabled reports whether this copy can update itself; tests swap it.
-var updatesEnabled = func() bool { return mygo.Updater.Enabled() }
+var updatesEnabled = func() bool {
+	_, packaged := parseUpdateVersion(appVersion())
+	return runtime.GOOS == "windows" && !mygo.IsDev() && packaged &&
+		(runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64")
+}
 
 // appVersion is the version running; tests swap it.
 var appVersion = func() string { return mygo.App.Version() }
 
 // isPreview reports whether version is one of the previews.
-func isPreview(version string) bool { return strings.Contains(version, "-preview.") }
+func isPreview(version string) bool {
+	v, ok := parseUpdateVersion(version)
+	return ok && v.preview != 0
+}
 
 // releaseTag is the tag of the release on GitHub of version.
 func releaseTag(version string) string {
-	version = strings.TrimPrefix(version, "v")
-	if isPreview(version) {
-		return "preview-" + version
+	if _, ok := parseUpdateVersion(version); !ok {
+		return ""
 	}
-	return "v" + version
+	version = strings.TrimSuffix(strings.TrimPrefix(version, "v"), lyricsTagSuffix)
+	return "v" + version + lyricsTagSuffix
 }
 
 // takesPreviews reports whether the listener chose the previews.
 func (s *settings) takesPreviews() bool { return previewsHere && s.UpdateChannel == channelPreview }
-
-// applyUpdateChannel has the updater look on the channel chosen.
-func (a *app) applyUpdateChannel() {
-	mygo.Updater.SetPrereleaseTag(previewTag)
-	mygo.Updater.SetPrereleases(a.settings.takesPreviews())
-}
 
 // setUpdateChannel chooses a channel. What a check found on the other one
 // is dropped; the next check looks on this.
@@ -73,7 +65,6 @@ func (a *app) setUpdateChannel(channel string) {
 		return
 	}
 	a.settings.UpdateChannel = channel
-	a.applyUpdateChannel()
 	if u := &a.update; !u.downloading && !u.ready {
 		u.up, u.err, u.checked = nil, "", false
 	}
@@ -121,7 +112,6 @@ func (a *app) askChannel(version string, updated bool) {
 	}
 	if !updated {
 		s.UpdateChannel, s.ChannelAsked = channel, true
-		a.applyUpdateChannel()
 		s.save()
 		return
 	}

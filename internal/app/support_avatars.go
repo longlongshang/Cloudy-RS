@@ -24,7 +24,7 @@ import (
 // show offline. Read once a run: a picture changed shows the run after.
 
 // supportRemoteDir is where the wall's files are kept on GitHub.
-const supportRemoteDir = "https://raw.githubusercontent.com/" + releaseRepo + "/main/internal/app/support/"
+const supportRemoteDir = "https://raw.githubusercontent.com/" + upstreamRepo + "/main/internal/app/support/"
 
 // supportAvatarMost is the most a picture may weigh.
 const supportAvatarMost = 1 << 20

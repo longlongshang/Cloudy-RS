@@ -57,7 +57,7 @@ func feedbackIntro() string {
 }
 
 // feedbackIssues is where issues are written.
-const feedbackIssues = "https://github.com/" + releaseRepo + "/issues/new"
+const feedbackIssues = "https://github.com/" + upstreamRepo + "/issues/new"
 
 // feedbackIssueMost is the longest address the issue goes in: browsers
 // and GitHub take about 8 KB of one.

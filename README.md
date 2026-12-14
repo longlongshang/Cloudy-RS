@@ -32,10 +32,12 @@
 
 ### 下载与使用
 
-前往 [本仓库 Releases](https://github.com/longlongshang/cloudy/releases) 查看已发布的歌词版，提供 Windows x64 便携版与安装包。本次同步的 v1.4.6 歌词版尚未发布。
+前往 [本仓库 Releases](https://github.com/longlongshang/cloudy/releases) 查看已发布的歌词版，提供 Windows x64 便携版与安装包。当前本地构建版本为 **1.4.6.1**。
 
 - **便携版（ZIP）**：解压全部文件后直接运行 `Cloudy.exe`，保留同目录的字体和图标资源。
 - **安装包（EXE）**：运行安装程序，按向导完成安装后启动 Cloudy。
+
+安装支持本仓库更新源的歌词版后，可在「设置 → 关于 → 更新」中检查更新。标签与附件格式见 [歌词版发布流程](RELEASING.md#apple-music-歌词版)。
 
 以下保留原作者的项目文档；下载本分支版本请使用上方链接。
 

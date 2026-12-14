@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"time"
 
@@ -13,14 +14,15 @@ import (
 // The update check and the install, which tests swap: they need a build
 // with updates, and the network.
 var (
-	checkUpdate = func(ctx context.Context) (*mygo.Update, error) { return mygo.Updater.Check(ctx) }
-	// checkAnyUpdate also finds the version of the channel that is older
-	// than the one running.
-	checkAnyUpdate = func(ctx context.Context) (*mygo.Update, error) { return mygo.Updater.CheckAny(ctx) }
-	installUpdate  = func(up *mygo.Update, progress func(got, total int64)) error {
-		return up.Install(context.Background(), progress)
+	checkUpdate = func(ctx context.Context, query updateQuery) (*releaseUpdate, error) {
+		if !updatesEnabled() {
+			return nil, errUpdatesDisabled
+		}
+		return findReleaseUpdate(ctx, githubUpdateClient, query)
 	}
-	relaunchApp = mygo.App.Relaunch
+	installUpdate  = installForkUpdate
+	relaunchApp    = mygo.App.Relaunch
+	openUpdateLink = mygo.Shell.OpenExternal
 )
 
 // updateState is what the update pane shows: the check under way, the update
@@ -30,20 +32,11 @@ type updateState struct {
 	checking    bool
 	auto        bool // the check is the app's own, not the listener's
 	checked     bool // a check finished
-	up          *mygo.Update
+	up          *releaseUpdate
 	err         string
 	downloading bool
 	got, total  int64
 	ready       bool // installed, waiting for the restart
-}
-
-// useUpdater makes the app one that checks for its updates itself, and
-// offers them in the update pane rather than in a window of the updater
-// plugin, whose plain UI sat apart from the app's glass.
-func (a *app) useUpdater() {
-	a.updates = true
-	a.applyUpdateSource()
-	a.applyUpdateChannel()
 }
 
 // updateSources are the sources the listener may download updates from, in
@@ -52,7 +45,7 @@ func (a *app) useUpdater() {
 func updateSources() []struct{ source, label string } {
 	sources := []struct{ source, label string }{
 		{"", "自动"},
-		{"github", "官方源"},
+		{"github", "GitHub"},
 	}
 	for i, m := range updateMirrors {
 		sources = append(sources, struct{ source, label string }{m, fmt.Sprintf("镜像源 %d", i+1)})
@@ -60,20 +53,16 @@ func updateSources() []struct{ source, label string } {
 	return sources
 }
 
-// applyUpdateSource has the updater fetch from the source the listener
-// chose. A mirror no longer in updateMirrors, kept from an older version,
-// counts as the automatic choice.
-func (a *app) applyUpdateSource() {
-	switch src := a.settings.UpdateSource; {
+// updatePackageSources applies the listener's preference to the download.
+// The version and checksum always come from GitHub's API.
+func updatePackageSources(src string) []string {
+	switch {
 	case src == "github":
-		mygo.Updater.SetMirrors()
-		mygo.Updater.SetMirrorsOnly(false)
-	case src != "" && slices.Contains(updateMirrors, src):
-		mygo.Updater.SetMirrors(src)
-		mygo.Updater.SetMirrorsOnly(true)
+		return []string{""}
+	case slices.Contains(updateMirrors, src):
+		return []string{src}
 	default:
-		mygo.Updater.SetMirrors(updateMirrors...)
-		mygo.Updater.SetMirrorsOnly(false)
+		return append([]string{""}, updateMirrors...)
 	}
 }
 
@@ -104,20 +93,21 @@ func (a *app) startCheck(auto bool) {
 		return
 	}
 	u.checking, u.auto, u.err, u.ready = true, auto, "", false
+	u.up, u.checked = nil, false
 	if !auto {
 		u.open = true
 		a.redraw()
 	}
-	// Only the listener goes back, from a preview to the release, when they
-	// chose the releases and asked; the app's own check waits for the next.
+	// Keep the candidate available if the listener takes over this check.
+	// checkedUpdates only offers a rollback on a check they asked for.
 	check, channel := checkUpdate, a.settings.UpdateChannel
-	if !auto && !a.settings.takesPreviews() && isPreview(appVersion()) {
-		check = checkAnyUpdate
-	}
+	current, previews := appVersion(), a.settings.takesPreviews()
+	query := updateQuery{current: current, arch: runtime.GOARCH, previews: previews,
+		allowOlder: !previews && isPreview(current)}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		up, err := check(ctx)
+		up, err := check(ctx, query)
 		a.post(func() {
 			if a.settings.UpdateChannel != channel {
 				// The listener changed the channel meanwhile: what came is
@@ -135,8 +125,11 @@ func (a *app) startCheck(auto bool) {
 }
 
 // checkedUpdates applies what a check found, or why it failed.
-func (a *app) checkedUpdates(up *mygo.Update, err error) {
+func (a *app) checkedUpdates(up *releaseUpdate, err error) {
 	u := &a.update
+	if up != nil && up.Older && u.auto {
+		up = nil
+	}
 	u.checking, u.checked = false, true
 	a.settings.UpdateChecked = time.Now().Unix()
 	a.settings.save()
@@ -149,7 +142,7 @@ func (a *app) checkedUpdates(up *mygo.Update, err error) {
 		u.up, u.err = up, ""
 	}
 	switch {
-	case u.up != nil && a.settings.UpdateInstall && u.auto:
+	case u.up != nil && u.up.portable.URL != "" && a.settings.UpdateInstall && u.auto:
 		// The app's own check installs in the background, for the next
 		// launch: nothing to ask. One the listener asked for offers the
 		// update, for them to choose to install it now or not.
@@ -167,11 +160,11 @@ func (a *app) checkedUpdates(up *mygo.Update, err error) {
 // installUpdate downloads the update found, and installs it.
 func (a *app) installUpdate() {
 	u := &a.update
-	if u.up == nil || u.downloading || u.ready {
+	if u.up == nil || u.up.portable.URL == "" || u.checking || u.downloading || u.ready {
 		return
 	}
 	u.downloading, u.err, u.got, u.total = true, "", 0, 0
-	up := u.up
+	up, source := u.up, a.settings.UpdateSource
 	if up.Older {
 		if err := a.backupSettings(appVersion()); err != nil {
 			u.downloading, u.err = false, "没能备份设置，所以没有安装："+err.Error()
@@ -181,7 +174,7 @@ func (a *app) installUpdate() {
 	}
 	a.redraw()
 	go func() {
-		err := installUpdate(up, func(got, total int64) {
+		err := installUpdate(up, source, func(got, total int64) {
 			a.post(func() {
 				a.update.got, a.update.total = got, total
 				a.redraw()
@@ -208,28 +201,27 @@ func (a *app) installUpdate() {
 
 // updateError says why a check failed, in the listener's words.
 func updateError(err error) string {
-	if errors.Is(err, mygo.ErrUpdatesDisabled) {
-		return "这个版本不能自动更新：开发版、用 .deb 安装的版本，或安装位置不可写。请到 GitHub 下载新版本。"
+	if errors.Is(err, errUpdatesDisabled) {
+		return "此构建无法在应用内更新。请前往 GitHub 发布页下载。"
 	}
-	return "检查更新失败，请检查网络，或到设置里换一个下载源后重试。"
+	return "无法读取 GitHub 发布列表，请检查网络后重试。"
 }
 
 // autoCheckUpdates looks for updates soon after launch, and then once a day,
 // while the listener asked to be told of new versions.
 func (a *app) autoCheckUpdates() {
-	if !a.settings.UpdateChecks {
+	if !a.settings.UpdateChecks || !updatesEnabled() {
 		return
 	}
 	if last := time.Unix(a.settings.UpdateChecked, 0); time.Since(last) < 20*time.Hour {
 		return
 	}
 	// Let the app open, and the first page load, before asking GitHub.
-	time.Sleep(12 * time.Second)
-	a.post(func() {
-		// Not while the listener is asked which channel to look on: the
-		// next launch does.
-		if !a.channel.asking {
-			a.startCheck(true)
-		}
+	time.AfterFunc(12*time.Second, func() {
+		a.post(func() {
+			if a.settings.UpdateChecks && !a.channel.asking {
+				a.startCheck(true)
+			}
+		})
 	})
 }

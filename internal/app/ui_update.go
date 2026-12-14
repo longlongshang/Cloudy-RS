@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,7 +17,7 @@ func (a *app) updateDialog(c *ui.Context) {
 		a.dialogPane(panel, 26, false)
 		panel.Width(440).TextColor(ink.text)
 		current := ""
-		if v := mygo.App.Version(); v != "" {
+		if v := appVersion(); v != "" {
 			current = "当前版本 " + v
 		}
 		title, sub := "已是最新版本", current
@@ -32,6 +31,9 @@ func (a *app) updateDialog(c *ui.Context) {
 			}
 		case u.err != "":
 			title, sub = "没能检查更新", u.err
+			if u.up != nil {
+				title = "没能安装更新"
+			}
 		case u.up != nil:
 			title, sub = "新版本 "+u.up.Version, current
 			if u.up.Older {
@@ -40,12 +42,17 @@ func (a *app) updateDialog(c *ui.Context) {
 			if !u.up.Date.IsZero() {
 				sub = strings.TrimSuffix(u.up.Date.Format("2006年1月2日")+" 发布 · "+sub, " · ")
 			}
+		case u.checked && !a.settings.takesPreviews() && isPreview(appVersion()):
+			title = "暂无可切换的稳定版"
 		}
 		dialogHeader(c, ink, title, sub, func() { u.open = false })
 		if (u.downloading || u.up != nil) && !u.ready && u.err == "" {
 			ui.Column(c).Padding(0, 28).Gap(12).Children(func() {
 				if u.up.Older {
 					ui.Text(c, "预览版里新增的设置会恢复默认，现在的设置会先备份").FontSize(13).TextColor(ink.muted).LineHeight(1.5)
+				}
+				if u.up.portable.URL == "" {
+					ui.Text(c, "请下载安装包后运行安装程序").FontSize(13).TextColor(ink.muted)
 				}
 				a.updateNotes(c, u.up, ink)
 				if u.downloading {
@@ -67,6 +74,15 @@ func (a *app) updateDialog(c *ui.Context) {
 					u.open = false
 				}
 			}
+			page := updateReleasePage
+			if u.up != nil && u.up.tag != "" {
+				page = u.up.page()
+			}
+			openPage := func() {
+				if settingButton(c.Key("release"), ink, "前往发布页", nil, false, false).Clicked() {
+					openUpdateLink(page)
+				}
+			}
 			switch {
 			case u.ready:
 				later("later", "稍后")
@@ -74,19 +90,25 @@ func (a *app) updateDialog(c *ui.Context) {
 					relaunchApp()
 				}
 			case u.up != nil && u.err == "":
-				later("later", "稍后")
-				if primaryButton(c.Key("install"), installLabel(u.up), iconDownload, p, false).Clicked() {
-					a.installUpdate()
+				openPage()
+				if u.up.portable.URL != "" {
+					if primaryButton(c.Key("install"), installLabel(u.up), iconDownload, p, false).Clicked() {
+						a.installUpdate()
+					}
+				} else if primaryButton(c.Key("installer"), "下载安装包", iconDownload, p, false).Clicked() {
+					openUpdateLink(u.up.installer.URL)
 				}
 			case u.err != "":
-				// Neither GitHub nor its mirrors: the installers wait on a
-				// cloud drive reachable from anywhere.
-				if manualDownloadURL != "" && settingButton(c.Key("manual"), ink, "从夸克网盘下载", iconDownload, false, false).Clicked() {
-					mygo.Shell.OpenExternal(manualDownloadURL)
+				openPage()
+				if u.up != nil && u.up.installer.URL != "" && settingButton(c.Key("installer"), ink, "下载安装包", nil, false, false).Clicked() {
+					openUpdateLink(u.up.installer.URL)
 				}
-				later("close", "关闭")
 				if primaryButton(c.Key("retry"), "重试", iconReload, p, false).Clicked() {
-					a.checkForUpdates()
+					if u.up != nil {
+						a.installUpdate()
+					} else {
+						a.checkForUpdates()
+					}
 				}
 			default:
 				later("close", "关闭")
@@ -96,7 +118,7 @@ func (a *app) updateDialog(c *ui.Context) {
 }
 
 // installLabel is what the button that installs up says.
-func installLabel(up *mygo.Update) string {
+func installLabel(up *releaseUpdate) string {
 	if up.Older {
 		return "回到稳定版"
 	}
@@ -105,7 +127,7 @@ func installLabel(up *mygo.Update) string {
 
 // updateNotes shows the release notes of up, the Markdown they come in
 // tamed to the lines the pane shows.
-func (a *app) updateNotes(c *ui.Context, up *mygo.Update, ink paneInk) {
+func (a *app) updateNotes(c *ui.Context, up *releaseUpdate, ink paneInk) {
 	if up == nil {
 		return
 	}

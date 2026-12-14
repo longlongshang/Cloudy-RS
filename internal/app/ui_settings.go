@@ -1402,11 +1402,11 @@ func (a *app) settingsAboutPage(k *settingsKit) {
 			})
 			// Installing in the background goes with the checks,
 			// which find what it installs.
-			k.sub("自动安装更新", "后台发现新版本时直接装好，下次打开软件时生效；手动检查仍会先问你", s.UpdateChecks, func() {
+			k.sub("自动安装更新", "后台发现可安装的新版本时直接装好，下次打开软件时生效；手动检查仍会先问你", s.UpdateChecks, func() {
 				k.toggle("update-downloads", "自动安装更新", &s.UpdateInstall, false, nil)
 			})
 			a.channelRow(k)
-			k.row("下载源", "自动：先连 GitHub，连不上再换镜像源；也可以固定用其中一个。无论从哪里下载，都会校验签名", func() {
+			k.row("下载源", "应用从 GitHub 检查版本和读取校验值。下载更新包时，自动模式先试 GitHub，再试镜像源", func() {
 				sources := updateSources()
 				labels := make([]string, len(sources))
 				chosen := sources[0].label
@@ -1418,11 +1418,10 @@ func (a *app) settingsAboutPage(k *settingsKit) {
 				}
 				k.choose("update-source", "下载源", chosen, labels, func(i int) {
 					s.UpdateSource = sources[i].source
-					a.applyUpdateSource()
 					a.changed()
 				})
 			})
-			k.row("当前版本 "+mygo.App.Version(), "新版本来自 GitHub 的 nya-owo/cloudy", func() {
+			k.row("当前版本 "+mygo.App.Version(), "新版本来自 GitHub 的 "+updateRepo, func() {
 				if k.button("check-updates", "检查更新", nil, false, false).Clicked() {
 					a.checkForUpdates()
 				}

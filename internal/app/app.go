@@ -347,7 +347,7 @@ type app struct {
 	support      supportState    // the support page (支持 Cloudy), under 关于
 	cacheUsed    int64           // the bytes the song cache takes, -1 until measured
 	otherUsed    int64           // and the pictures' (art_disk.go)
-	updates      bool            // the update plugin is used (useUpdater)
+	updates      bool            // the app offers its update settings
 	fontList     []uiFont        // the fonts on offer here (fontChoices)
 	fontsLoaded  map[string]bool // the fonts of files registered, by id (loadFont)
 
@@ -494,9 +494,7 @@ func Run() error {
 	// After the lock, and in the data directory where it stays.
 	startCrashLog()
 	mygo.App.SetLanguages(appLanguage)
-	// An isolated profile too, where only its own copy would update and
-	// only when asked (UpdateChecks is off below).
-	a.useUpdater()
+	a.updates = true
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
 		if isolatedProfile {
@@ -507,8 +505,6 @@ func Run() error {
 		a.sideFold()
 		netease.StartDiagLog(mygo.App.Version())
 		ui.SetIgnoreReduceMotion(a.settings.IgnoreSystemMotion)
-		a.applyUpdateSource()
-		a.applyUpdateChannel()
 		a.applyOutput()
 		a.settings.applyAppearance()
 		a.loadFont()
@@ -650,7 +646,7 @@ func Run() error {
 		// A version that came out since the app last ran shows soon after
 		// it opens, and one a day after that, if the listener asks for it.
 		a.noteVersion(mygo.App.Version())
-		go a.autoCheckUpdates()
+		a.autoCheckUpdates()
 		if shotHook != nil {
 			shotHook(a)
 		}

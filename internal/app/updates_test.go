@@ -5,28 +5,31 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"netease-music-mygo/internal/netease"
 )
 
+func testReleaseUpdate(version string) *releaseUpdate {
+	return &releaseUpdate{Version: version, portable: releaseAsset{URL: "https://example.invalid/update.zip"}}
+}
+
 // fakeUpdateCheck swaps the check for one that says it was asked, and an
 // install that does nothing, until the returned function puts them back.
 func fakeUpdateCheck(asked chan<- struct{}) func() {
 	check, install := checkUpdate, installUpdate
-	checkUpdate = func(context.Context) (*mygo.Update, error) {
+	checkUpdate = func(context.Context, updateQuery) (*releaseUpdate, error) {
 		select {
 		case asked <- struct{}{}:
 		default:
 		}
 		return nil, nil
 	}
-	installUpdate = func(*mygo.Update, func(int64, int64)) error { return nil }
+	installUpdate = func(*releaseUpdate, string, func(int64, int64)) error { return nil }
 	return func() { checkUpdate, installUpdate = check, install }
 }
 
@@ -95,7 +98,7 @@ func TestNoCheckOnceInstalled(t *testing.T) {
 	defer fakeUpdateCheck(asked)()
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.update = updateState{ready: true, up: &mygo.Update{Version: "9.9.9"}}
+	a.update = updateState{ready: true, up: testReleaseUpdate("9.9.9")}
 	for _, auto := range []bool{true, false} {
 		a.update.open = false
 		a.startCheck(auto)
@@ -124,18 +127,18 @@ func TestCheckedUpdates(t *testing.T) {
 	if !a.update.checked || a.update.up != nil || a.update.err != "" {
 		t.Fatalf("after an up-to-date check: %+v", a.update)
 	}
-	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
+	a.checkedUpdates(testReleaseUpdate("9.9.9"), nil)
 	if a.update.up == nil || !a.update.open {
 		t.Fatalf("an update found is not offered: %+v", a.update)
 	}
-	a.checkedUpdates(nil, mygo.ErrUpdatesDisabled)
-	if !strings.Contains(a.update.err, "不能自动更新") {
-		t.Errorf("a check that cannot run says %q", a.update.err)
+	a.checkedUpdates(nil, errUpdatesDisabled)
+	if a.update.err == "" || a.update.up != nil {
+		t.Errorf("a failed check still offers an update or hides the error: %+v", a.update)
 	}
 
 	installed := make(chan struct{}, 1)
 	real := installUpdate
-	installUpdate = func(*mygo.Update, func(int64, int64)) error {
+	installUpdate = func(*releaseUpdate, string, func(int64, int64)) error {
 		select {
 		case installed <- struct{}{}:
 		default:
@@ -145,7 +148,7 @@ func TestCheckedUpdates(t *testing.T) {
 	defer func() { installUpdate = real }()
 	a.settings.UpdateInstall = true
 	a.update = updateState{auto: true}
-	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
+	a.checkedUpdates(testReleaseUpdate("9.9.9"), nil)
 	select {
 	case <-installed:
 	case <-time.After(2 * time.Second):
@@ -155,7 +158,7 @@ func TestCheckedUpdates(t *testing.T) {
 		t.Error("the app's own check opened the pane to install")
 	}
 	a.update = updateState{open: true}
-	a.checkedUpdates(&mygo.Update{Version: "9.9.10"}, nil)
+	a.checkedUpdates(testReleaseUpdate("9.9.10"), nil)
 	select {
 	case <-installed:
 		t.Fatal("installed the update the listener checked for without asking")
@@ -173,11 +176,11 @@ func TestManualCheckTakesOverAutoCheck(t *testing.T) {
 	release := make(chan struct{})
 	installed := make(chan struct{}, 1)
 	check, install := checkUpdate, installUpdate
-	checkUpdate = func(context.Context) (*mygo.Update, error) {
+	checkUpdate = func(context.Context, updateQuery) (*releaseUpdate, error) {
 		<-release
-		return &mygo.Update{Version: "9.9.9"}, nil
+		return testReleaseUpdate("9.9.9"), nil
 	}
-	installUpdate = func(*mygo.Update, func(int64, int64)) error {
+	installUpdate = func(*releaseUpdate, string, func(int64, int64)) error {
 		select {
 		case installed <- struct{}{}:
 		default:
@@ -199,7 +202,7 @@ func TestManualCheckTakesOverAutoCheck(t *testing.T) {
 	}
 	// What the check found lands (a.post runs nothing without a window).
 	close(release)
-	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
+	a.checkedUpdates(testReleaseUpdate("9.9.9"), nil)
 	select {
 	case <-installed:
 		t.Fatal("installed the update without asking, the listener having checked")
@@ -210,6 +213,65 @@ func TestManualCheckTakesOverAutoCheck(t *testing.T) {
 	}
 }
 
+// A release with only an installer opens its download or release page and never tries to install in the background.
+func TestInstallerOnlyUpdateLinks(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.UpdateInstall = true
+	a.update.auto = true
+	const installer = "https://github.com/longlongshang/cloudy/releases/download/v1.4.6.2-apple-lyrics/cloudy-setup-1.4.6.2-apple-lyrics-amd64.exe"
+	a.checkedUpdates(&releaseUpdate{Version: "1.4.6.2", tag: "v1.4.6.2-apple-lyrics", installer: releaseAsset{URL: installer}}, nil)
+	if a.update.downloading || !a.update.open {
+		t.Fatal("installer-only release should be offered for manual download")
+	}
+	var opened string
+	real := openUpdateLink
+	openUpdateLink = func(url string) error { opened = url; return nil }
+	t.Cleanup(func() { openUpdateLink = real })
+	tt := ui.NewTester(a.view, 960, 640)
+	tt.SetScale(0.5)
+	tt.Frame()
+	tt.Advance(time.Second)
+	for _, tc := range []struct{ label, url string }{
+		{"前往发布页", "https://github.com/longlongshang/cloudy/releases/tag/v1.4.6.2-apple-lyrics"},
+		{"下载安装包", installer},
+	} {
+		if err := tt.Click(tc.label); err != nil {
+			t.Fatal(err)
+		}
+		if opened != tc.url || a.update.downloading {
+			t.Fatalf("clicking %s opened %q and downloading=%t", tc.label, opened, a.update.downloading)
+		}
+	}
+	// A failed ZIP install still offers the matching installer.
+	a.update.up.portable = releaseAsset{URL: "https://example.invalid/update.zip"}
+	a.update.err = "模拟安装失败"
+	opened = ""
+	tt.Frame()
+	if err := tt.Click("下载安装包"); err != nil || opened != installer {
+		t.Fatalf("installer fallback after error = %q, %v", opened, err)
+	}
+}
+
+// A locally installed version without release notes can still open the release list.
+func TestMissingReleaseNotesOpensReleaseList(t *testing.T) {
+	a := newTestApp()
+	a.whatsNew = whatsNewState{open: true, version: "1.4.6.1"}
+	var opened string
+	real := openUpdateLink
+	openUpdateLink = func(url string) error { opened = url; return nil }
+	t.Cleanup(func() { openUpdateLink = real })
+	tt := ui.NewTester(a.view, 1180, 820)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	if err := tt.Click("前往发布页"); err != nil {
+		t.Fatal(err)
+	}
+	if opened != "https://github.com/longlongshang/cloudy/releases" {
+		t.Errorf("opened %q", opened)
+	}
+}
+
 // With NM_FRAMES set, saves the update pane in its states, in the light and
 // the dark, for looking at them.
 func TestUpdatePaneFrames(t *testing.T) {
@@ -217,10 +279,11 @@ func TestUpdatePaneFrames(t *testing.T) {
 	if dir == "" {
 		t.Skip("set NM_FRAMES to a directory to save frames")
 	}
-	up := &mygo.Update{
-		Version: "1.2.0",
-		Date:    time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC),
-		Notes:   "## 1.2.0\n\n- 设置里可以选背景色，深浅两套各自适配\n- 侧栏不再跟着封面变色\n- 修好了几个小问题",
+	up := &releaseUpdate{
+		Version:  "1.2.0",
+		Date:     time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC),
+		Notes:    "## 1.2.0\n\n- 设置里可以选背景色，深浅两套各自适配\n- 侧栏不再跟着封面变色\n- 修好了几个小问题",
+		portable: releaseAsset{URL: "https://example.invalid/update.zip"},
 	}
 	save := func(name string, tt *ui.Tester) {
 		tt.Advance(time.Second)
@@ -252,7 +315,7 @@ func TestUpdatePaneFrames(t *testing.T) {
 	save("update-checking", show(true, updateState{open: true, checking: true}))
 	save("update-downloading", show(true, updateState{open: true, up: up, downloading: true, got: 38, total: 100}))
 	save("update-ready", show(true, updateState{open: true, up: up, ready: true}))
-	save("update-error", show(true, updateState{open: true, checked: true, err: updateError(mygo.ErrUpdatesDisabled)}))
+	save("update-error", show(true, updateState{open: true, checked: true, err: updateError(errUpdatesDisabled)}))
 	save("update-current", show(false, updateState{open: true, checked: true}))
 }
 
@@ -296,37 +359,14 @@ func TestMoveOldData(t *testing.T) {
 	}
 }
 
-// The update source is chosen in the settings, from the automatic choice,
-// GitHub, and each mirror by number.
+// Download source preferences keep mirror-only downloads and fall back to GitHub for obsolete sources.
 func TestUpdateSourceChoices(t *testing.T) {
-	var labels []string
-	for _, s := range updateSources() {
-		labels = append(labels, s.label)
+	for source, want := range map[string][]string{
+		"github": {""}, updateMirrors[0]: {updateMirrors[0]},
+		"https://gone.example/": append([]string{""}, updateMirrors...),
+	} {
+		if got := updatePackageSources(source); !slices.Equal(got, want) {
+			t.Errorf("download source %q: %q, want %q", source, got, want)
+		}
 	}
-	want := []string{"自动", "官方源"}
-	for i := range updateMirrors {
-		want = append(want, "镜像源 "+string(rune('1'+i)))
-	}
-	if strings.Join(labels, ",") != strings.Join(want, ",") {
-		t.Errorf("sources %q, want %q", labels, want)
-	}
-	a := newTestApp()
-	a.settings = defaultSettings()
-	a.updates = true
-	a.settingsView.tab = settingsAbout
-	tt := ui.NewTester(a.settingsBody, 560, 3000)
-	tt.Frame()
-	if !tt.HasText("下载源") || !tt.HasText("自动") {
-		t.Error("no update source in the settings")
-	}
-	a.settings.UpdateSource = updateMirrors[0]
-	tt.Frame()
-	if !tt.HasText("镜像源 1") {
-		t.Error("the chosen mirror is not shown")
-	}
-	// A mirror an older version knew falls back to the automatic choice.
-	a.settings.UpdateSource = "https://gone.example/"
-	a.applyUpdateSource()
-	a.settings.UpdateSource = ""
-	a.applyUpdateSource()
 }

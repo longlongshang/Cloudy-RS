@@ -7,7 +7,7 @@ name: Release (Linux)
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-apple-lyrics"]
   workflow_dispatch:
     inputs:
       tag:

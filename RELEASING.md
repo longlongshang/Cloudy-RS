@@ -1,5 +1,29 @@
 # Releasing
 
+## Apple Music 歌词版
+
+Windows 歌词版从 `longlongshang/cloudy` 的 GitHub Releases 检查更新。先把 `mygo.json` 的 `version` 改成要发布的版本，再从对应提交打包：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -OutputDir build/apple-lyrics-release
+```
+
+| 渠道 | `version` 示例 | Release Tag | GitHub 发布选项 |
+| --- | --- | --- | --- |
+| 稳定版 | `1.4.6.2` | `v1.4.6.2-apple-lyrics` | 正式发布 |
+| 预览版 | `1.4.7-preview.1` | `v1.4.7-preview.1-apple-lyrics` | 勾选 Pre-release 后发布 |
+
+版本可以是三段或四段数字。预览渠道同时接收较新的正式版。切回稳定渠道时，只提供 `1.4.6.1` 起已切换到歌词版更新源的构建。上传脚本生成的两个文件，保留原文件名：
+
+- `cloudy-<version>-apple-lyrics-windows-amd64-portable.zip` 供应用内下载与安装，也可手动解压使用。
+- `cloudy-setup-<version>-apple-lyrics-amd64.exe` 供手动安装与覆盖更新。
+
+应用内一键更新需要 ZIP，GitHub 在上传时自动生成附件的 SHA-256。脚本的 `-Revision r2` 会在扩展名前加 `-r2`，同一 Release 中会选最高修订号。需要给已安装该版本的用户再推送更新时，请提高 `version` 并发新 Tag。仍使用旧更新源的版本需要手动覆盖安装一次。
+
+正式版和预览版歌词包均按本节上传到 GitHub。下方的签名工作流用于上游原版。
+
+## 上游原版发布流程
+
 Cloudy is released from `nya-owo/cloudy`, the remote called `fork` in the local clone. `origin` is the original project, egoist/mygo-cloudmusic, which was taken down in November 2026: never push there. Windows is the primary target; macOS and Linux (arm64 and amd64 each, experimental) are built in workflows of their own, so that their failures or runner delays never block Windows releases.
 
 1. Start from the last released main, in a clean worktree, not from an old local branch:

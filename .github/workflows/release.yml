@@ -7,7 +7,7 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-apple-lyrics"]
 
 permissions:
   contents: write # the draft release, and the uploads to it

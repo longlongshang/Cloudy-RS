@@ -3,21 +3,27 @@ param(
     [Parameter(Mandatory)]
     [string] $OutputDir,
 
-    [string] $SourceDir = (Split-Path -Parent $PSScriptRoot),
+    [string] $SourceDir,
 
     [ValidatePattern('^r[0-9]+$')]
     [string] $Revision
 )
 
 $ErrorActionPreference = 'Stop'
+if (!$SourceDir) { $SourceDir = Split-Path -Parent $PSScriptRoot }
 $source = (Resolve-Path -LiteralPath $SourceDir).ProviderPath
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
 $config = Get-Content -LiteralPath (Join-Path $source 'mygo.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $version = [string] $config.version
-if ($version -notmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}$' -or
-    @($version.Split('.') | Where-Object { [int] $_ -gt 65535 }).Count) {
-    throw 'mygo.json must specify a stable version that fits a Windows version resource.'
+if ($version -cnotmatch '^(?<numbers>[0-9]{1,5}(?:\.[0-9]{1,5}){2,3})(?:-preview\.(?<preview>[1-9][0-9]{0,9}))?\z') {
+    throw 'mygo.json must specify X.Y.Z or X.Y.Z.W, optionally followed by -preview.N.'
 }
+$versionParts = @($Matches.numbers.Split('.') | ForEach-Object { [int] $_ })
+if (@($versionParts | Where-Object { $_ -gt 65535 }).Count -or [uint64] $Matches.preview -gt [uint32]::MaxValue) {
+    throw 'The version components do not fit the Windows version resource or the update channel.'
+}
+if ($versionParts.Count -eq 3) { $versionParts += 0 }
+$fixedVersion = $versionParts -join '.'
 
 $suffix = if ($Revision) { "-$Revision" } else { '' }
 $zipName = "cloudy-$version-apple-lyrics-windows-amd64-portable$suffix.zip"
@@ -45,8 +51,8 @@ $previousEnvironment = @{
 try {
     $metadata = @(
         '!include /NONFATAL "${NSISDIR}\nsisconf.nsh"'
-        "VIProductVersion $version.0"
-        "VIFileVersion $version.0"
+        "VIProductVersion $fixedVersion"
+        "VIFileVersion $fixedVersion"
         'VIAddVersionKey /LANG=1033 "ProductName" "Cloudy"'
         'VIAddVersionKey /LANG=1033 "FileDescription" "Cloudy Setup"'
         'VIAddVersionKey /LANG=1033 "LegalCopyright" "See LICENSE (AGPL-3.0)"'
@@ -71,7 +77,10 @@ try {
     $installer = Join-Path $platform "cloudy-setup-$version-amd64.exe"
     foreach ($path in @($app, $installer)) {
         $info = (Get-Item -LiteralPath $path).VersionInfo
-        if ($info.ProductVersion -ne $version -or $info.FileVersion -ne $version) {
+        $fixedFile = @($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart) -join '.'
+        $fixedProduct = @($info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart) -join '.'
+        if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or
+            $fixedFile -ne $fixedVersion -or $fixedProduct -ne $fixedVersion) {
             throw "Incorrect Windows version metadata: $path"
         }
     }

@@ -2,13 +2,10 @@ package app
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"net/http"
+	"errors"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,39 +35,26 @@ type whatsNewState struct {
 	try bool
 }
 
-// releaseRepo is where the releases, and their notes, are.
-const releaseRepo = "nya-owo/cloudy"
-
 // fetchReleaseNotes asks GitHub for the notes of version's release, for an
 // update the app did not install itself; tests swap it.
 var fetchReleaseNotes = func(ctx context.Context, version string) (string, error) {
-	url := "https://api.github.com/repos/" + releaseRepo + "/releases/tags/" + releaseTag(version)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
+	tag := releaseTag(version)
+	if tag == "" {
+		return "", errors.New("no release tag for this version")
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("release notes: %s", res.Status)
-	}
-	var release struct {
-		Body string `json:"body"`
-	}
-	if err := json.NewDecoder(res.Body).Decode(&release); err != nil {
-		return "", err
-	}
-	return release.Body, nil
+	var release githubRelease
+	err := readReleaseJSON(ctx, githubUpdateClient, updateReleaseAPI+"/tags/"+tag, &release)
+	return release.Notes, err
 }
 
-// sameVersion reports whether a and b name one version, with or without
-// the v of a tag.
+// sameVersion treats a package version and its fork release tag alike.
 func sameVersion(a, b string) bool {
 	a, b = strings.TrimPrefix(strings.TrimSpace(a), "v"), strings.TrimPrefix(strings.TrimSpace(b), "v")
+	if va, ok := parseUpdateVersion(a); ok {
+		if vb, ok := parseUpdateVersion(b); ok {
+			return va == vb
+		}
+	}
 	return a != "" && a == b
 }
 
@@ -175,8 +159,8 @@ func (a *app) whatsNewDialog(c *ui.Context) {
 				w.open = false
 				a.nowPlaying, a.npPane = true, paneAnalysis
 			}
-			if !w.loading && w.notes == "" && settingButton(c.Key("github"), ink, "在 GitHub 查看", nil, false, false).Clicked() {
-				mygo.Shell.OpenExternal("https://github.com/" + releaseRepo + "/releases/tag/" + releaseTag(w.version))
+			if !w.loading && w.notes == "" && settingButton(c.Key("github"), ink, "前往发布页", nil, false, false).Clicked() {
+				openUpdateLink(updateReleasePage)
 			}
 			if primaryButton(c.Key("ok"), "知道了", nil, p, false).Clicked() {
 				w.open = false

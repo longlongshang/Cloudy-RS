@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,10 +30,11 @@ func channelApp(t *testing.T, version string) *app {
 	return a
 }
 
+// Package versions reopen their fork release notes without doubling the tag suffix.
 func TestReleaseTag(t *testing.T) {
 	for version, want := range map[string]string{
-		"1.4.2": "v1.4.2", "v1.4.2": "v1.4.2", "1.4.2-test.1": "v1.4.2-test.1",
-		"1.5.0-preview.7": "preview-1.5.0-preview.7",
+		"1.4.2": "v1.4.2-apple-lyrics", "v1.4.2-apple-lyrics": "v1.4.2-apple-lyrics", "1.4.2-test.1": "",
+		"1.5.0-preview.7": "v1.5.0-preview.7-apple-lyrics",
 	} {
 		if got := releaseTag(version); got != want {
 			t.Errorf("%s: %s, want %s", version, got, want)
@@ -99,8 +99,8 @@ func TestChannelChosenChecks(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("did not look for a preview")
 	}
-	if !a.settings.takesPreviews() || !a.settings.ChannelAsked || !mygo.Updater.Prereleases() {
-		t.Errorf("channel %q, asked %v, updater %v", a.settings.UpdateChannel, a.settings.ChannelAsked, mygo.Updater.Prereleases())
+	if !a.settings.takesPreviews() || !a.settings.ChannelAsked {
+		t.Errorf("channel %q, asked %v", a.settings.UpdateChannel, a.settings.ChannelAsked)
 	}
 	if a.whatsNew.open {
 		t.Error("says what's new over the check")
@@ -110,7 +110,6 @@ func TestChannelChosenChecks(t *testing.T) {
 	if !a.whatsNew.open {
 		t.Error("what's new never came")
 	}
-	mygo.Updater.SetPrereleases(false)
 }
 
 // A first install isn't asked, and keeps to the channel it came from;
@@ -137,18 +136,16 @@ func TestChannelNotAsked(t *testing.T) {
 	if a.channel.open || !a.whatsNew.open {
 		t.Error("asks where there are no updates")
 	}
-	mygo.Updater.SetPrereleases(false)
 }
 
-// Only a check the listener asked for, on the releases and from a preview,
-// finds an older version.
+// A check on the stable channel from a preview keeps a rollback candidate in case the listener takes over.
 func TestOnlyTheListenerGoesBack(t *testing.T) {
 	for _, tc := range []struct {
 		version, channel string
 		auto, any        bool
 	}{
 		{"1.5.0-preview.3", "", false, true},
-		{"1.5.0-preview.3", "", true, false},
+		{"1.5.0-preview.3", "", true, true},
 		{"1.5.0-preview.3", channelPreview, false, false},
 		{"1.4.2", "", false, false},
 		{"1.4.2-test.1", "", false, false},
@@ -156,9 +153,11 @@ func TestOnlyTheListenerGoesBack(t *testing.T) {
 		a := channelApp(t, tc.version)
 		a.settings.UpdateChannel = tc.channel
 		asked := make(chan bool, 1)
-		one, anyOne := checkUpdate, checkAnyUpdate
-		checkUpdate = func(context.Context) (*mygo.Update, error) { asked <- false; return nil, nil }
-		checkAnyUpdate = func(context.Context) (*mygo.Update, error) { asked <- true; return nil, nil }
+		original := checkUpdate
+		checkUpdate = func(_ context.Context, query updateQuery) (*releaseUpdate, error) {
+			asked <- query.allowOlder
+			return nil, nil
+		}
 		a.startCheck(tc.auto)
 		select {
 		case got := <-asked:
@@ -168,7 +167,25 @@ func TestOnlyTheListenerGoesBack(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Errorf("%+v: did not check", tc)
 		}
-		checkUpdate, checkAnyUpdate = one, anyOne
+		checkUpdate = original
+	}
+}
+
+// A rollback found in the background is offered only if the listener took over the check.
+func TestStableRollbackRequiresManualCheck(t *testing.T) {
+	a := channelApp(t, "1.5.0-preview.3")
+	a.settings.UpdateInstall = true
+	up := testReleaseUpdate("1.4.6.1")
+	up.Older = true
+	a.update.auto = true
+	a.checkedUpdates(up, nil)
+	if a.update.open || a.update.up != nil || a.update.downloading {
+		t.Fatal("the background check offered or installed an older version")
+	}
+	a.update.auto = false
+	a.checkedUpdates(up, nil)
+	if !a.update.open || a.update.up != up || a.update.downloading {
+		t.Fatal("the manual check did not offer the stable version")
 	}
 }
 
@@ -180,9 +197,10 @@ func TestGoingBackKeepsSettings(t *testing.T) {
 	a.settings.save()
 	done := make(chan struct{})
 	real := installUpdate
-	installUpdate = func(*mygo.Update, func(int64, int64)) error { close(done); return nil }
+	installUpdate = func(*releaseUpdate, string, func(int64, int64)) error { close(done); return nil }
 	defer func() { installUpdate = real }()
-	a.update.up = &mygo.Update{Version: "1.4.2", Notes: "- 稳", Older: true}
+	a.update.up = testReleaseUpdate("1.4.2")
+	a.update.up.Notes, a.update.up.Older = "- 稳", true
 	a.installUpdate()
 	<-done
 	kept := loadSettingsFrom(filepath.Join(filepath.Dir(a.settings.path), "settings-1.5.0-preview.3.json"))
@@ -204,7 +222,8 @@ func TestGoingBackKeepsSettings(t *testing.T) {
 	if err := os.Mkdir(b.settings.path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	b.update.up = &mygo.Update{Version: "1.4.2", Older: true}
+	b.update.up = testReleaseUpdate("1.4.2")
+	b.update.up.Older = true
 	b.installUpdate()
 	if b.update.downloading || b.update.err == "" {
 		t.Errorf("went back without a copy: %+v", b.update)
@@ -216,7 +235,7 @@ func TestGoingBackKeepsSettings(t *testing.T) {
 func TestChannelSetting(t *testing.T) {
 	a := channelApp(t, "1.4.2")
 	a.settingsView.tab = settingsAbout
-	a.update.up = &mygo.Update{Version: "1.4.3"}
+	a.update.up = &releaseUpdate{Version: "1.4.3"}
 	tt := ui.NewTester(a.settingsBody, 560, 3000)
 	tt.Frame()
 	if !tt.HasText("发布渠道") {
@@ -240,7 +259,6 @@ func TestChannelSetting(t *testing.T) {
 	if tt.HasText("发布渠道") {
 		t.Error("offered where there are no previews")
 	}
-	mygo.Updater.SetPrereleases(false)
 }
 
 // With NM_FRAMES set, saves the pane, going back, and the settings' row, in
@@ -276,7 +294,7 @@ func TestChannelFrames(t *testing.T) {
 		save("channel-ask", false, ask)
 		save("channel-ask-opaque", true, ask)
 		save("channel-back", false, func(a *app) {
-			a.update = updateState{open: true, checked: true, up: &mygo.Update{Version: "1.4.2", Older: true,
+			a.update = updateState{open: true, checked: true, up: &releaseUpdate{Version: "1.4.2", Older: true,
 				Date: time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC), Notes: "- 听歌识曲可以用麦克风\n- 新增发布渠道"}}
 		})
 		save("channel-settings", false, func(a *app) {
