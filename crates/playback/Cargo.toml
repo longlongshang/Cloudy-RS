@@ -1,0 +1,13 @@
+[package]
+name = "cloudy-playback"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+cloudy-rs = { path = "../.." }
+cpal = "0.16"
+symphonia = { version = "0.5.5", features = ["all"] }
+fastrand = "2"
+rtrb = "0.3"

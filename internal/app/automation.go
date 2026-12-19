@@ -16,6 +16,7 @@ import (
 
 	"netease-music-mygo/internal/netease"
 	"netease-music-mygo/internal/recognition"
+	"netease-music-mygo/internal/rustcore"
 )
 
 // Automation lets tools on this computer operate Cloudy as the listener
@@ -132,6 +133,7 @@ type automationApp struct {
 	PID      int    `json:"pid"`
 	Exe      string `json:"exe"`
 	Isolated bool   `json:"isolated"`
+	RustCore bool   `json:"rust_core"`
 	// Actions and Pages are the commands and pages this Cloudy offers, so
 	// that a server built before them can still offer them.
 	Actions []automationActionInfo `json:"actions"`
@@ -252,7 +254,7 @@ func (a *app) automate(req automationRequest) (resp automationResponse, err erro
 			resp.Protocol = automationProtocol
 			exe, _ := os.Executable()
 			resp.App = &automationApp{Name: mygo.App.Name(), Version: mygo.App.Version(), PID: os.Getpid(), Exe: exe, Isolated: isolatedProfile,
-				Actions: automationActions, Pages: automationPageNames()}
+				RustCore: rustcore.Active(), Actions: automationActions, Pages: automationPageNames()}
 			err = nil
 		case "state":
 			err = nil

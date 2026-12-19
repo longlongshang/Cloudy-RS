@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Cloudy-RS
+GenericName=Music Player
+Comment=Native Rust NetEase Cloud Music and Local Audio Player
+Exec=cloudy-desktop %F
+Icon=cloudy-rs
+Terminal=false
+Type=Application
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/flac;audio/mp4;audio/x-wav;audio/aiff;audio/ogg;audio/aac;
+StartupWMClass=Cloudy-RS
+Keywords=music;netease;lyrics;audio;cloudy;

@@ -1,0 +1,65 @@
+[package]
+name = "cloudy-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[features]
+default = []
+# Force the pure-Rust cross-platform stack (tiny-skia + cosmic-text + winit + softbuffer).
+# Always active on Linux/macOS; opt-in on Windows for compiling and visually testing the Linux UI.
+soft-renderer = [
+    "dep:tiny-skia",
+    "dep:cosmic-text",
+    "dep:image",
+    "dep:winit",
+    "dep:softbuffer",
+]
+
+[dependencies]
+cloudy-rs = { path = "../.." }
+cloudy-playback = { path = "../playback" }
+cloudy-storage = { path = "../storage" }
+cloudy-netease = { path = "../netease" }
+fastrand = "2"
+
+# Optional on Windows (enabled by `soft-renderer`), required on non-Windows targets below.
+tiny-skia = { version = "0.11", optional = true }
+cosmic-text = { version = "0.12", optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
+winit = { version = "0.30", optional = true }
+softbuffer = { version = "0.4", optional = true }
+
+[target.'cfg(not(windows))'.dependencies]
+tiny-skia = "0.11"
+cosmic-text = "0.12"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+winit = "0.30"
+softbuffer = "0.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "0.30", features = ["x11", "wayland", "wayland-csd-adwaita"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.54", features = [
+    "Foundation_Numerics",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }

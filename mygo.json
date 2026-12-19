@@ -1,7 +1,7 @@
 {
-  "name": "Cloudy",
-  "identifier": "io.github.nya-owo.cloud-nya",
-  "slug": "cloudy",
+  "name": "Cloudy-RS",
+  "identifier": "io.github.longlongshang.cloudy-rs",
+  "slug": "cloudy-rs",
   "version": "1.5.1",
   "out": "build",
   "fileAssociations": [

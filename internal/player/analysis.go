@@ -5,6 +5,8 @@ import (
 	"math/cmplx"
 	"sync"
 	"sync/atomic"
+
+	"netease-music-mygo/internal/rustcore"
 )
 
 // The analysis of what plays, for Now Playing's analysis pane: the spectrum
@@ -136,8 +138,8 @@ func (an *analyzer) analyze(chunk int64, l, r []float32, window *[fftSize]float3
 		an.fl[i] = complex(float64(a*window[i]), 0)
 		an.fr[i] = complex(float64(b*window[i]), 0)
 	}
-	fft(an.fl)
-	fft(an.fr)
+	rustcore.FFT(an.fl)
+	rustcore.FFT(an.fr)
 	slot := anSlot{chunk: chunk, peak: peak}
 	// The loudness: each channel K-weighted, as the ear weighs it.
 	var kms float64
@@ -198,7 +200,7 @@ func (an *analyzer) pitch(l, r []float32) {
 		an.keyFFT[i] = complex(float64(v*an.keyWin[i]), 0)
 	}
 	an.keyAcc = an.keyAcc[:0]
-	fft(an.keyFFT)
+	rustcore.FFT(an.keyFFT)
 	var cls [12]float64
 	var top float64
 	for k, c := range an.keyClass {

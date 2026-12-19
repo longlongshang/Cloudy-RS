@@ -26,8 +26,8 @@ if ($versionParts.Count -eq 3) { $versionParts += 0 }
 $fixedVersion = $versionParts -join '.'
 
 $suffix = if ($Revision) { "-$Revision" } else { '' }
-$zipName = "cloudy-$version-apple-lyrics-windows-amd64-portable$suffix.zip"
-$setupName = "cloudy-setup-$version-apple-lyrics-amd64$suffix.exe"
+$zipName = "cloudy-rs-$version-windows-amd64-portable$suffix.zip"
+$setupName = "cloudy-rs-setup-$version-amd64$suffix.exe"
 foreach ($name in @($zipName, $setupName)) {
     if (Test-Path -LiteralPath (Join-Path $output $name)) {
         throw "Package already exists: $name"
@@ -53,8 +53,8 @@ try {
         '!include /NONFATAL "${NSISDIR}\nsisconf.nsh"'
         "VIProductVersion $fixedVersion"
         "VIFileVersion $fixedVersion"
-        'VIAddVersionKey /LANG=1033 "ProductName" "Cloudy"'
-        'VIAddVersionKey /LANG=1033 "FileDescription" "Cloudy Setup"'
+        'VIAddVersionKey /LANG=1033 "ProductName" "Cloudy-RS"'
+        'VIAddVersionKey /LANG=1033 "FileDescription" "Cloudy-RS Setup"'
         'VIAddVersionKey /LANG=1033 "LegalCopyright" "See LICENSE (AGPL-3.0)"'
         ('VIAddVersionKey /LANG=1033 "ProductVersion" "{0}"' -f $version)
         ('VIAddVersionKey /LANG=1033 "FileVersion" "{0}"' -f $version)
@@ -66,6 +66,10 @@ try {
     $env:CGO_ENABLED = '0'
     Push-Location -LiteralPath $source
     try {
+        cargo build --release --locked --lib --target-dir target
+        if ($LASTEXITCODE -ne 0) { throw "Rust build failed with exit code $LASTEXITCODE." }
+        $null = New-Item -ItemType Directory -Path 'resources/windows-amd64' -Force
+        Copy-Item -LiteralPath 'target/release/cloudy_core.dll' -Destination 'resources/windows-amd64/cloudy_core.dll'
         go tool mygo build -platform windows/amd64 -o $build
         if ($LASTEXITCODE -ne 0) { throw "MyGo packaging failed with exit code $LASTEXITCODE." }
     } finally {
@@ -73,8 +77,9 @@ try {
     }
 
     $platform = Join-Path $build 'windows-amd64'
-    $app = Join-Path $platform 'Cloudy.exe'
-    $installer = Join-Path $platform "cloudy-setup-$version-amd64.exe"
+    $app = Join-Path $platform 'Cloudy-RS.exe'
+    $core = Join-Path $platform 'cloudy_core.dll'
+    $installer = Join-Path $platform "cloudy-rs-setup-$version-amd64.exe"
     foreach ($path in @($app, $installer)) {
         $info = (Get-Item -LiteralPath $path).VersionInfo
         $fixedFile = @($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart) -join '.'
@@ -87,7 +92,7 @@ try {
 
     $zipPath = Join-Path $scratch $zipName
     $setupPath = Join-Path $scratch $setupName
-    $payload = @($app, (Join-Path $platform 'fonts'), (Join-Path $platform 'icon.png'), (Join-Path $source 'LICENSE'))
+    $payload = @($app, $core, (Join-Path $platform 'fonts'), (Join-Path $platform 'icon.png'), (Join-Path $source 'LICENSE'))
     Compress-Archive -LiteralPath $payload -DestinationPath $zipPath -CompressionLevel Optimal
     Copy-Item -LiteralPath $installer -Destination $setupPath
     $null = New-Item -ItemType Directory -Path $output -Force

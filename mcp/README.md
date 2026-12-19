@@ -1,10 +1,12 @@
 # cloudy-dev MCP
 
+Cloudy-RS 使用独立的 `cloudy-rs-automation.sock`。先在项目根目录执行 `cargo run --release --locked -- --build-only`，再构建本项目的 MCP。连接信息中 `app.rust_core` 为 `true` 表示已加载 Rust 动态库。
+
 让 Claude Code、Codex 直接操作 Cloudy：读页面和控件、点按钮、输入、放歌、截图，也能跑源码回归。默认操作的是你自己正在用、已经登录网易云账号的 Cloudy。窗口藏在托盘里或最小化时同样能用，而且不会动你的鼠标和键盘。
 
 ## 工作方式
 
-AI 控制是隐性的，设置里没有开关。Cloudy 一启动就在 `%TEMP%\cloudy-automation.sock` 上监听，只有你的 Windows 账户能连上。放在临时目录，是因为这台电脑上 AppData 里其他目录的 Unix 套接字会报“参数无效”，框架的单实例锁也放在临时目录。
+AI 控制是隐性的，设置里没有开关。Cloudy-RS 一启动就在 `%TEMP%\cloudy-rs-automation.sock` 上监听，只有你的 Windows 账户能连上。放在临时目录，是因为这台电脑上 AppData 里其他目录的 Unix 套接字会报“参数无效”，框架的单实例锁也放在临时目录。
 
 MCP 服务器 `cloudy-dev-mcp.exe` 连到这个套接字，把下面这些工具提供给 AI。
 

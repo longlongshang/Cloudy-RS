@@ -44,7 +44,9 @@ func previewsOn(goos string) bool {
 // updatesEnabled reports whether this copy can update itself; tests swap it.
 var updatesEnabled = func() bool {
 	_, packaged := parseUpdateVersion(appVersion())
-	return runtime.GOOS == "windows" && !mygo.IsDev() && packaged &&
+	// The current feed ships Cloudy.exe without the RS core. Never replace
+	// a Cloudy-RS installation with a different application.
+	return mygo.App.Name() == "Cloudy" && runtime.GOOS == "windows" && !mygo.IsDev() && packaged &&
 		(runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64")
 }
 

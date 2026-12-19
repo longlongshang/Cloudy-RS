@@ -1,0 +1,38 @@
+//! Cross-platform native entry point (Windows Direct2D/Win32 & Linux Wayland/X11).
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod art;
+mod canvas;
+mod cli;
+#[cfg(all(windows, not(feature = "soft-renderer")))]
+mod desktop_lyrics;
+mod model;
+mod theme;
+mod view;
+mod view_modals;
+mod view_nowplaying;
+
+#[cfg(all(windows, not(feature = "soft-renderer")))]
+mod window;
+
+#[cfg(any(not(windows), feature = "soft-renderer"))]
+mod window_winit;
+
+fn main() {
+    #[cfg(all(windows, not(feature = "soft-renderer")))]
+    let res = window::run();
+
+    #[cfg(any(not(windows), feature = "soft-renderer"))]
+    let res = window_winit::run();
+
+    if let Err(e) = res {
+        eprintln!("{e}");
+        if !std::env::args_os().any(|v| v == "--capture") {
+            #[cfg(all(windows, not(feature = "soft-renderer")))]
+            window::error(&e.to_string());
+            #[cfg(any(not(windows), feature = "soft-renderer"))]
+            window_winit::error(&e.to_string());
+        }
+        std::process::exit(1);
+    }
+}

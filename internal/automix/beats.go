@@ -13,6 +13,8 @@ import (
 	"math"
 	"math/cmplx"
 	"slices"
+
+	"netease-music-mygo/internal/rustcore"
 )
 
 // The spectrogram Beat This! was trained on.
@@ -129,7 +131,7 @@ func Mel(mono []float32) (data []float32, frames int) {
 		for i := range buf {
 			buf[i] = complex(padded[at+i]*hann[i], 0)
 		}
-		fft(buf)
+		rustcore.FFT(buf)
 		for k := range mag {
 			mag[k] = cmplx.Abs(buf[k]) * scale
 		}
@@ -143,32 +145,6 @@ func Mel(mono []float32) (data []float32, frames int) {
 		}
 	}
 	return data, frames
-}
-
-// fft transforms x in place; len(x) is a power of two.
-func fft(x []complex128) {
-	n := len(x)
-	for i, j := 1, 0; i < n; i++ {
-		bit := n >> 1
-		for ; j&bit != 0; bit >>= 1 {
-			j ^= bit
-		}
-		j |= bit
-		if i < j {
-			x[i], x[j] = x[j], x[i]
-		}
-	}
-	for size := 2; size <= n; size <<= 1 {
-		step := cmplx.Exp(complex(0, -2*math.Pi/float64(size)))
-		for start := 0; start < n; start += size {
-			w := complex(1, 0)
-			for k := range size / 2 {
-				a, b := x[start+k], x[start+k+size/2]*w
-				x[start+k], x[start+k+size/2] = a+b, a-b
-				w *= step
-			}
-		}
-	}
 }
 
 // A chunk is up to chunkSize frames of the spectrogram the model is given

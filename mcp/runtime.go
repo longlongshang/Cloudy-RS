@@ -21,7 +21,7 @@ import (
 
 // The live tools reach a running Cloudy through the socket it listens on
 // (internal/app/automation_server.go): the
-// listener's own Cloudy, signed in, at %TEMP%\cloudy-automation.sock, or
+// listener's own Cloudy-RS, signed in, at %TEMP%\cloudy-rs-automation.sock, or
 // one this server started.
 
 const automationProtocol = 4
@@ -76,6 +76,7 @@ type appInfo struct {
 	PID      int    `json:"pid"`
 	Exe      string `json:"exe"`
 	Isolated bool   `json:"isolated"`
+	RustCore bool   `json:"rust_core"`
 	// Actions and Pages come from the Cloudy reached: its commands, with
 	// what each takes and does, and the pages navigate opens. A command
 	// added to Cloudy works here without rebuilding this server.
@@ -183,7 +184,7 @@ func mySocket() (string, error) {
 		return p, nil
 	}
 	// The temporary folder, as Cloudy's (internal/app/automation_server.go).
-	return filepath.Join(os.TempDir(), "cloudy-automation.sock"), nil
+	return filepath.Join(os.TempDir(), "cloudy-rs-automation.sock"), nil
 }
 
 // dial connects to the Cloudy at socket and greets it.
@@ -305,7 +306,7 @@ func (r *liveRuntime) startMine(ctx context.Context, in sessionInput) error {
 		if err != nil {
 			return err
 		}
-		exe = filepath.Join(local, "Programs", "Cloudy", "Cloudy.exe")
+		exe = filepath.Join(local, "Programs", "Cloudy-RS", "Cloudy-RS.exe")
 		if _, err := os.Stat(exe); err != nil {
 			return fmt.Errorf("installed Cloudy not found at %s: use source worktree", exe)
 		}
@@ -434,7 +435,7 @@ func cloudyProcesses() []string {
 			continue
 		}
 		name := strings.Trim(fields[0], `" `)
-		if strings.EqualFold(name, "Cloudy.exe") {
+		if strings.EqualFold(name, "Cloudy-RS.exe") {
 			found = append(found, name+" "+strings.Trim(fields[1], `" `))
 		}
 	}
@@ -484,6 +485,12 @@ func (cfg settings) buildCloudy(ctx context.Context) (string, error) {
 	// sign-in in a file of its own, not the keychain the release reads.
 	ldflags := fmt.Sprintf("-H=windowsgui -X %sproduction=1 -X '%spackageName=%s' -X %spackageVersion=%s -X %spackageIdentifier=%s",
 		pkg, pkg, meta.Name, pkg, version, pkg, meta.Identifier)
+	// The isolated test binary lives outside the packaged app. Use the
+	// same core staged by the Rust build, if available.
+	core := filepath.Join(cfg.root, "resources", "windows-amd64", "cloudy_core.dll")
+	if _, err := os.Stat(core); err == nil {
+		ldflags += " -X 'netease-music-mygo/internal/rustcore.linkedLibrary=" + core + "'"
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	cmd := quiet(exec.CommandContext(ctx, cfg.goBinary, "build", "-trimpath", "-ldflags", ldflags, "-o", out, "."))

@@ -70,6 +70,8 @@ try {
   const session = await tool("app_session", { action: "start", profile: "isolated" });
   assert.ok(session.connected && session.app.isolated && session.app.pid);
   console.log("Isolated Cloudy process:", session.app.pid, session.app.version, session.directory);
+  assert.equal(session.app.rust_core, true, "Build Cloudy-RS first to test the Rust core in the live app");
+  console.log("Cloudy-RS native library loaded");
   // The commands and pages come from Cloudy, so a newer one needs no new server.
   const names = session.app.actions.map(x => x.name);
   assert.ok(names.includes("next") && names.includes("open_song_recognition"), "hello did not list the commands: " + names);

@@ -515,7 +515,9 @@ func Run() error {
 		}
 	})
 	a.listenForOpenedFiles()
-	if !isolatedProfile {
+	// The RS fork has a separate profile, even if a legacy installation
+	// still has data waiting for the original Cloudy to migrate.
+	if !isolatedProfile && mygo.App.Name() == "Cloudy" {
 		moveOldData()
 		copyFormerData()
 	}

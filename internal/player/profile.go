@@ -8,6 +8,7 @@ import (
 
 	"netease-music-mygo/internal/automix"
 	"netease-music-mygo/internal/beat"
+	"netease-music-mygo/internal/rustcore"
 )
 
 // What a smart transition knows of the two songs it joins, beyond where
@@ -335,7 +336,7 @@ func (m *edgeMeter) measure() {
 	for i, v := range m.acc {
 		m.buf[i] = complex(float64(v)*m.win[i], 0)
 	}
-	fft(m.buf)
+	rustcore.FFT(m.buf)
 	for k := 1; k < keySize/2; k++ {
 		re, im := real(m.buf[k]), imag(m.buf[k])
 		p := re*re + im*im

@@ -17,7 +17,7 @@ import (
 )
 
 // Cloudy listens on a Unix socket in the listener's temporary folder
-// (cloudy-automation.sock), which only their account can open, for as long
+// (cloudy-rs-automation.sock), which only their account can open, for as long
 // as it runs: there, as the single-instance lock's, since Windows refuses
 // Unix sockets in other folders of some profiles (bind or connect fails
 // with WSAEINVAL under AppData\Roaming and AppData\Local). The
@@ -81,7 +81,7 @@ func automationSocket() (string, error) {
 	if p := os.Getenv("CLOUDY_AUTOMATION_SOCKET"); p != "" {
 		return p, nil
 	}
-	return filepath.Join(os.TempDir(), "cloudy-automation.sock"), nil
+	return filepath.Join(os.TempDir(), "cloudy-rs-automation.sock"), nil
 }
 
 // automationServer is the socket tools operate the app through.

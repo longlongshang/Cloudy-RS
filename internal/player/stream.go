@@ -24,6 +24,7 @@ import (
 
 	"netease-music-mygo/internal/beat"
 	"netease-music-mygo/internal/netease"
+	"netease-music-mygo/internal/rustcore"
 )
 
 // A download fetches a song as it plays: readers wait for the bytes they
@@ -1553,7 +1554,7 @@ func (s *spectrum) analyze(chunk int64) {
 	for i, v := range s.acc {
 		s.fft[i] = complex(float64(v*s.window[i]), 0)
 	}
-	fft(s.fft)
+	rustcore.FFT(s.fft)
 	var bands [Bands]float32
 	for b := range Bands {
 		var sum float64
@@ -1586,32 +1587,6 @@ func (s *spectrum) at(frame int64) ([Bands]float32, bool) {
 		return [Bands]float32{}, false
 	}
 	return slot.bands, true
-}
-
-// fft transforms x in place; len(x) is a power of two.
-func fft(x []complex128) {
-	n := len(x)
-	for i, j := 1, 0; i < n; i++ {
-		bit := n >> 1
-		for ; j&bit != 0; bit >>= 1 {
-			j ^= bit
-		}
-		j ^= bit
-		if i < j {
-			x[i], x[j] = x[j], x[i]
-		}
-	}
-	for size := 2; size <= n; size <<= 1 {
-		w := cmplx.Exp(complex(0, -2*math.Pi/float64(size)))
-		for start := 0; start < n; start += size {
-			wk := complex(1, 0)
-			for k := range size / 2 {
-				a, b := x[start+k], x[start+k+size/2]*wk
-				x[start+k], x[start+k+size/2] = a+b, a-b
-				wk *= w
-			}
-		}
-	}
 }
 
 // write adds b after what is in, as the head does.

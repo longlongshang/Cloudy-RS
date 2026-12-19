@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/audio"
+
+	"netease-music-mygo/internal/rustcore"
 )
 
 // Effects shape the sound of what plays: a ten-band equalizer, the bass
@@ -190,6 +192,10 @@ const (
 // shaper applies the effects to a decoder's sound as it is read.
 type shaper struct {
 	audio.Decoder
+	native          *rustcore.Processor
+	nativeFailed    bool
+	nativeSettings  rustcore.Effects
+	nativeControl   *Effects
 	fx              *atomic.Pointer[Effects]
 	glide           *atomic.Bool
 	rate            float64
@@ -219,6 +225,7 @@ func newShaper(d audio.Decoder, fx *atomic.Pointer[Effects], glide *atomic.Bool)
 		glide = new(atomic.Bool)
 	}
 	s := &shaper{Decoder: d, fx: fx, glide: glide, rate: float64(d.SampleRate())}
+	s.native = rustcore.NewProcessor(d.SampleRate())
 	// The compressor follows the sound within 5 ms as it gets louder, and
 	// lets go over a quarter of a second as it gets quieter.
 	s.attack = 1 - math.Exp(-1/(0.005*s.rate))
@@ -307,12 +314,50 @@ func (s *shaper) follow(e Effects) {
 func (s *shaper) Read(dst []float32) (int, error) {
 	n, err := s.Decoder.Read(dst)
 	e := s.fx.Load()
+	if s.native != nil && !s.nativeFailed {
+		if e == nil || !e.On {
+			if s.nativeControl != nil {
+				s.native.Process(nil, false, nil)
+				s.nativeControl = nil
+			}
+			return n, err
+		}
+		if e != s.nativeControl {
+			s.nativeSettings = e.nativeSettings()
+			s.nativeControl = e
+		}
+		if s.native.Process(&s.nativeSettings, s.glide.Load(), dst[:n]) {
+			return n, err
+		}
+		s.native.Close()
+		s.nativeFailed = true
+	}
+	s.processGo(dst[:n], e)
+	return n, err
+}
+
+func (e Effects) nativeSettings() rustcore.Effects {
+	c := rustcore.Effects{Bands: e.Bands, Bass: e.Bass, Treble: e.Treble, Width: e.Width,
+		Depth: e.Depth, Vocal: e.Vocal, Loudness: e.Loudness, Orbit: e.Orbit}
+	if room := roomOf(e.Room); room != nil {
+		c.RoomSize, c.RoomDamp, c.RoomWet = room.size, room.damp, room.wet
+	}
+	switch e.Spatial {
+	case Spatial8D:
+		c.Spatial = 1
+	case Spatial360:
+		c.Spatial = 2
+	}
+	return c
+}
+
+func (s *shaper) processGo(dst []float32, e *Effects) {
 	if e == nil || !e.On {
 		s.tuned = false
-		return n, err
+		return
 	}
 	s.follow(*e)
-	for i := 0; i+1 < n; i += 2 {
+	for i := 0; i+1 < len(dst); i += 2 {
 		if s.glideLeft > 0 {
 			if s.glideLeft%glideStep == 0 {
 				k := 1 - float64(s.glideLeft)/(glideTime*s.rate)
@@ -324,7 +369,6 @@ func (s *shaper) Read(dst []float32) (int, error) {
 		}
 		dst[i], dst[i+1] = s.sample(float64(dst[i]), float64(dst[i+1]))
 	}
-	return n, err
 }
 
 // sample shapes one frame.
@@ -397,6 +441,10 @@ func soften(x float64) float64 {
 }
 
 func (s *shaper) SetPosition(frame int64) error {
+	if s.native != nil && !s.nativeFailed && !s.native.Seek() {
+		s.native.Close()
+		s.nativeFailed = true
+	}
 	// The filters' memory is of the sound before: none of it carries over.
 	s.state = [nFilters][2]biquadState{}
 	s.voice, s.env = biquadState{}, 0
@@ -417,6 +465,9 @@ func (s *shaper) SetPosition(frame int64) error {
 }
 
 func (s *shaper) Close() error {
+	if s.native != nil {
+		s.native.Close()
+	}
 	if c, ok := s.Decoder.(io.Closer); ok {
 		return c.Close()
 	}

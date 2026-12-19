@@ -1,0 +1,21 @@
+[workspace]
+members = ["crates/storage", "crates/netease", "crates/playback", "crates/desktop"]
+resolver = "3"
+
+[package]
+name = "cloudy-rs"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+name = "cloudy_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustfft = "6.4"
+unicode-script = "0.5"
+
+[profile.release]
+strip = "debuginfo"

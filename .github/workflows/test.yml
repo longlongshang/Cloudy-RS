@@ -48,6 +48,19 @@ jobs:
           fi
       - name: go vet
         run: go vet ./internal/... ./scripts/...
+      - name: Build and check the Rust core
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --locked --all-targets -- -D warnings
+          cargo test --workspace --locked
+          cargo build --release --locked -p cloudy-playback -p cloudy-desktop
+          target/release/cloudy-playback.exe --check internal/player/testdata/{seek.flac,seek.mp3,sine.m4a,sine-alac.m4a,vbr.mp3}
+          cargo build --release --locked --lib
+      - name: Compare the Rust and Go implementations
+        shell: pwsh
+        run: |
+          $dll = (Resolve-Path -LiteralPath 'target/release/cloudy_core.dll').Path
+          go test -count=1 -ldflags "-X 'netease-music-mygo/internal/rustcore.linkedLibrary=$dll'" ./internal/rustcore ./internal/lyrics ./internal/player ./internal/automix
       - name: go test, but for internal/app
         run: go test $(go list ./internal/... ./scripts/... | grep -v '/internal/app$')
 

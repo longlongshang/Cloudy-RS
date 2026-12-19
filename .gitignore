@@ -1,4 +1,6 @@
 /build/
+/target/
+/resources/windows-amd64/cloudy_core.dll
 /.mygo/
 mygo_windows_*.syso
 /netease-music-mygo

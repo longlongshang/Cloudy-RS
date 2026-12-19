@@ -38,6 +38,13 @@ var lrcTime = regexp.MustCompile(`\[(\d+):(\d+)(?:[.:](\d+))?\]`)
 // parseLRC reads lyrics in the LRC format, as NetEase serves them: a line
 // may carry several times, and credits come as lines of their own.
 func parseLRC(lrc string) []Line {
+	if lines, ok := parseNative(lrc, false); ok {
+		return lines
+	}
+	return parseLRCGo(lrc)
+}
+
+func parseLRCGo(lrc string) []Line {
 	var out []Line
 	for _, raw := range strings.Split(lrc, "\n") {
 		times := lrcTime.FindAllStringSubmatchIndex(raw, -1)
@@ -74,6 +81,13 @@ var (
 // "[start,length](start,length,0)word(start,length,0)word…", in
 // milliseconds. Credits come as lines of JSON, which it leaves out.
 func parseYRC(yrc string) []Line {
+	if lines, ok := parseNative(yrc, true); ok {
+		return lines
+	}
+	return parseYRCGo(yrc)
+}
+
+func parseYRCGo(yrc string) []Line {
 	ms := func(s string) time.Duration {
 		n, _ := strconv.Atoi(s)
 		return time.Duration(n) * time.Millisecond

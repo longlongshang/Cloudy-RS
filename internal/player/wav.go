@@ -7,6 +7,8 @@ import (
 	"io"
 	"math"
 	"sync"
+
+	"netease-music-mygo/internal/rustcore"
 )
 
 // wavStream decodes a WAV, PCM as it is, for package audio: songs of the
@@ -16,6 +18,7 @@ import (
 // one size, so a seek goes to the very byte.
 type wavStream struct {
 	dl        *download
+	pcm       rustcore.PCM
 	wavFormat       // what the header says of the sound
 	frames    int64 // in all
 	r         *bufio.Reader
@@ -63,6 +66,9 @@ const (
 // readWAVHeader reads the chunks of the WAV at off, from "RIFF" (or
 // "RF64") to the start of its "data".
 func readWAVHeader(dl *download, off int64) (wavFormat, error) {
+	if f, ok := nativePCMHeader(dl, off, false); ok {
+		return f, nil
+	}
 	le := binary.LittleEndian
 	if !dl.waitAt(off, 12) {
 		return wavFormat{}, io.ErrUnexpectedEOF
@@ -158,6 +164,7 @@ func (s *wavStream) Len() int64      { return s.frames }
 func (s *wavStream) format() (rate, bits int) { return s.rate, s.valid }
 
 func (s *wavStream) seek(frame int64) {
+	s.pcm = s.wavFormat.nativeFormat()
 	s.pos = frame
 	at := s.start + frame*int64(s.align)
 	s.r = bufio.NewReaderSize(&downloadReader{d: s.dl, pos: at, rebuffer: s.dl.parent == nil}, 64<<10)
@@ -182,21 +189,27 @@ func (s *wavStream) Read(dst []float32) (int, error) {
 		}
 		return 0, err
 	}
+	out := dst[:2*n]
+	if !s.pcm.Decode(raw[:n*s.align], out) {
+		s.decodeGo(raw, out)
+	}
+	s.spec.feed(s.pos, out)
+	s.pos += int64(n)
+	return len(out), nil
+}
+
+func (s *wavStream) decodeGo(raw []byte, dst []float32) {
 	size := s.bits / 8
 	second := 0
 	if s.channels > 1 {
 		second = size
 	}
-	for i := 0; i < n; i++ {
+	for i := 0; i < len(dst)/2; i++ {
 		frame := raw[i*s.align:]
 		// More than two channels start with the front left and right.
 		dst[2*i] = s.sample(frame[:size])
 		dst[2*i+1] = s.sample(frame[second : second+size])
 	}
-	out := dst[:2*n]
-	s.spec.feed(s.pos, out)
-	s.pos += int64(n)
-	return len(out), nil
 }
 
 // sample is the sound of a sample's bytes, from -1 to 1.

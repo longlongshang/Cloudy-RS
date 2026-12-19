@@ -15,6 +15,9 @@ import (
 // readAIFFHeader reads the chunks of the AIFF at off, from "FORM" to the
 // start of its sound in "SSND".
 func readAIFFHeader(dl *download, off int64) (wavFormat, error) {
+	if f, ok := nativePCMHeader(dl, off, true); ok {
+		return f, nil
+	}
 	be := binary.BigEndian
 	if !dl.waitAt(off, 12) {
 		return wavFormat{}, io.ErrUnexpectedEOF
