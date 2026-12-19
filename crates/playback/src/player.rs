@@ -18,6 +18,9 @@ use std::{
 enum Command {
     Load(u64, PathBuf, Duration),
     Effects(Option<Box<Settings>>),
+    ReplayGain(f64, f64, bool),
+    Speed(f64),
+    FadeMs(u32),
     Stop,
 }
 enum Event {
@@ -49,6 +52,7 @@ pub struct Player {
     state: State,
     offset: Duration,
     duration: Option<Duration>,
+    speed: f64,
     error: Option<String>,
     analyzing: Arc<AtomicBool>,
     analysis: Arc<Mutex<AnalysisSnapshot>>,
@@ -57,10 +61,20 @@ pub struct Player {
 impl Player {
     /// Open the default device only when the user requests audible playback.
     pub fn open() -> Result<Self> {
-        let (device, config) = Output::default_device()?;
+        Self::open_device(None)
+    }
+
+    /// Open a named audio output device (or fall back to system default if None / missing).
+    pub fn open_device(preferred: Option<&str>) -> Result<Self> {
+        let (device, config) = Output::named_device(preferred)?;
         let (mut p, out) = Self::offline(config.sample_rate().0)?;
         p.device = Some(out.start(device, config)?);
         Ok(p)
+    }
+
+    /// Enumerate available system audio output devices.
+    pub fn list_devices() -> Vec<String> {
+        Output::list_devices()
     }
 
     /// Drive the same callback manually without opening an audio device.
@@ -102,6 +116,7 @@ impl Player {
                 state: State::Idle,
                 offset: Duration::ZERO,
                 duration: None,
+                speed: 1.0,
                 error: None,
                 analyzing,
                 analysis,
@@ -123,7 +138,8 @@ impl Player {
         self.duration
     }
     pub fn position(&self) -> Duration {
-        self.offset + Duration::from_secs_f64(self.clock.elapsed() as f64 / self.rate as f64)
+        self.offset
+            + Duration::from_secs_f64((self.clock.elapsed() as f64 / self.rate as f64) * self.speed)
     }
     pub fn set_volume(&self, volume: f32) {
         self.clock.volume(volume);
@@ -133,6 +149,17 @@ impl Player {
     }
     pub fn set_effects(&mut self, effects: Option<Settings>) {
         self.send(Command::Effects(effects.map(Box::new)));
+    }
+    pub fn set_replay_gain(&mut self, gain_db: f64, peak: f64, enabled: bool) {
+        self.send(Command::ReplayGain(gain_db, peak, enabled));
+    }
+    pub fn set_speed(&mut self, speed: f32) {
+        let clamped = f64::from(speed.clamp(0.5, 2.0));
+        self.speed = clamped;
+        self.send(Command::Speed(clamped));
+    }
+    pub fn set_fade_ms(&mut self, fade_ms: u32) {
+        self.send(Command::FadeMs(fade_ms.min(8000)));
     }
     pub fn set_analyzing(&self, enabled: bool) {
         self.analyzing.store(enabled, Release);
@@ -282,6 +309,9 @@ fn decode_worker(
     let mut active: Option<(u64, PathBuf, Renderer)> = None;
     let mut done = false;
     let mut settings = None;
+    let mut replay_gain = (0.0f64, 0.0f64, false);
+    let mut speed = 1.0f64;
+    let mut fade_ms = 0u32;
     let mut block = [[0.; 2]; 512];
     let mut analyzer = Analyzer::new(rate);
     loop {
@@ -306,6 +336,24 @@ fn decode_worker(
                 }
                 continue;
             }
+            Ok(Command::ReplayGain(db, peak, on)) => {
+                replay_gain = (db, peak, on);
+                if let Some((_, _, r)) = &mut active {
+                    r.set_replay_gain(db, peak, on);
+                }
+                continue;
+            }
+            Ok(Command::Speed(s)) => {
+                speed = s;
+                if let Some((_, _, r)) = &mut active {
+                    r.set_speed(s);
+                }
+                continue;
+            }
+            Ok(Command::FadeMs(ms)) => {
+                fade_ms = ms;
+                continue;
+            }
             Ok(Command::Load(id, path, offset)) => {
                 if clock.generation.load(Acquire) != id {
                     continue;
@@ -326,6 +374,11 @@ fn decode_worker(
                         }
                     };
                     renderer.effects(settings);
+                    renderer.set_replay_gain(replay_gain.0, replay_gain.1, replay_gain.2);
+                    renderer.set_speed(speed);
+                    if fade_ms > 0 && offset.is_zero() {
+                        renderer.set_fade_in(u64::from(rate) * u64::from(fade_ms) / 1000);
+                    }
                     Ok(renderer)
                 })();
                 done = false;

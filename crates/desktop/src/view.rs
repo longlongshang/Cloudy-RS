@@ -8,14 +8,16 @@ use crate::{
     theme::{CORNER_LG, CORNER_MD, CORNER_SM, Palette, WHITE},
     view_modals::draw_modal,
     view_nowplaying::{draw_now_playing, draw_transport_icon},
+    view_pages,
 };
 use cloudy_netease::Track;
 use cloudy_playback::Result;
+use cloudy_storage::download::DownloadStatus;
 use std::time::Duration;
 
 const SIDEBAR_W: f32 = 216.0;
 const BAR_H: f32 = 76.0;
-const PAGE_PAD: f32 = 34.0;
+pub(crate) const PAGE_PAD: f32 = 34.0;
 
 pub fn is_active(m: &Model, action: Action) -> bool {
     m.hover == Some(action) || m.pressed.is_some_and(|(a, _)| a == action)
@@ -67,6 +69,12 @@ pub fn draw(c: &mut Canvas, m: &mut Model) -> Result<()> {
     m.hits.clear();
     let pal = m.palette();
 
+    if m.mini_mode {
+        view_pages::draw_mini_player(c, m, pal)?;
+        draw_toast(c, m, pal)?;
+        return Ok(());
+    }
+
     if m.np_progress >= 0.995 {
         draw_now_playing(c, m)?;
     } else {
@@ -102,11 +110,23 @@ fn draw_shell(c: &mut Canvas, m: &mut Model, pal: Palette) -> Result<()> {
     match m.page {
         Page::Discovery => draw_discovery_page(c, m, pal, content_x, content_w, content_h)?,
         Page::Daily => draw_daily_page(c, m, pal, content_x, content_w, content_h)?,
+        Page::PersonalFm => view_pages::draw_fm_page(c, m, pal, content_x, content_w, content_h)?,
         Page::Search => draw_search_page(c, m, pal, content_x, content_w, content_h)?,
+        Page::Podcast => view_pages::draw_podcast_page(c, m, pal, content_x, content_w, content_h)?,
+        Page::PodcastDetail(_) => {
+            view_pages::draw_podcast_detail(c, m, pal, content_x, content_w, content_h)?
+        }
+        Page::Cloud => view_pages::draw_cloud_page(c, m, pal, content_x, content_w, content_h)?,
+        Page::Downloads => {
+            view_pages::draw_downloads_page(c, m, pal, content_x, content_w, content_h)?
+        }
         Page::Local => draw_local_page(c, m, pal, content_x, content_w, content_h)?,
         Page::Recent => draw_recent_page(c, m, pal, content_x, content_w, content_h)?,
         Page::Playlist(_) => draw_playlist_detail(c, m, pal, content_x, content_w, content_h)?,
         Page::Album(_) => draw_album_detail(c, m, pal, content_x, content_w, content_h)?,
+        Page::Artist(_) => {
+            view_pages::draw_artist_detail(c, m, pal, content_x, content_w, content_h)?
+        }
     }
     c.pop();
 
@@ -125,47 +145,73 @@ fn draw_sidebar(c: &mut Canvas, m: &mut Model, pal: Palette, h: f32) -> Result<(
     );
 
     // Brand mark
-    c.pane_color(rect(18.0, 20.0, 26.0, 26.0), 8.0, pal.accent);
+    c.pane_color(rect(18.0, 18.0, 26.0, 26.0), 8.0, pal.accent);
     let note = c.layout_weight("♪", 15.0, 700, 30.0)?;
-    c.text(&note, 18.0 + (26.0 - note.width) * 0.5, 33.0, 0.98);
-    c.label_color("Cloudy-RS", 52.0, 33.0, 16.0, 800, pal.text)?;
+    c.text(&note, 18.0 + (26.0 - note.width) * 0.5, 31.0, 0.98);
+    c.label_color("Cloudy-RS", 52.0, 31.0, 16.0, 800, pal.text)?;
+
+    let active_downloads = m
+        .downloads
+        .items
+        .iter()
+        .filter(|i| {
+            matches!(
+                i.status,
+                DownloadStatus::Pending | DownloadStatus::Running { .. }
+            )
+        })
+        .count();
 
     let navs = [
         (Page::Discovery, "发现音乐"),
         (Page::Daily, "每日推荐"),
+        (Page::PersonalFm, "私人 FM"),
         (Page::Search, "搜索"),
+        (Page::Podcast, "播客电台"),
+        (Page::Cloud, "音乐云盘"),
+        (Page::Downloads, "下载管理"),
         (Page::Local, "本地音乐"),
         (Page::Recent, "最近播放"),
     ];
-    let mut y = 68.0;
+    let mut y = 58.0;
     for (page, label) in navs {
-        let ir = rect(12.0, y, SIDEBAR_W - 24.0, 36.0);
+        let ir = rect(12.0, y, SIDEBAR_W - 24.0, 31.0);
         let action = Action::Nav(page);
         m.hits.push(ir, action);
-        let selected = m.page == page;
+        let selected =
+            m.page == page || (page == Page::Podcast && matches!(m.page, Page::PodcastDetail(_)));
         if selected {
             c.pane_color(ir, CORNER_SM, pal.accent.with_alpha(0.15));
-            c.label_color(label, ir.left + 14.0, ir.top + 18.0, 13.5, 600, pal.accent)?;
+            c.label_color(label, ir.left + 14.0, ir.top + 15.5, 13.0, 600, pal.accent)?;
         } else {
             if is_active(m, action) {
                 c.pane_color(ir, CORNER_SM, pal.hover);
             }
-            c.label_color(label, ir.left + 14.0, ir.top + 18.0, 13.5, 500, pal.text)?;
+            c.label_color(label, ir.left + 14.0, ir.top + 15.5, 13.0, 500, pal.text)?;
         }
-        y += 40.0;
+        if page == Page::Downloads && active_downloads > 0 {
+            let badge = format!("{active_downloads}");
+            let bt = c.layout_weight(&badge, 10.5, 700, 40.0)?;
+            let bw = (bt.width + 10.0).max(18.0);
+            let br = rect(ir.right - bw - 8.0, ir.top + 7.5, bw, 16.0);
+            c.pane_color(br, 8.0, pal.accent);
+            c.text(&bt, br.left + (bw - bt.width) * 0.5, br.top + 8.0, 0.98);
+        }
+        y += 34.0;
     }
 
-    // User playlists if logged in
-    if !m.user_made.is_empty() {
-        y += 12.0;
+    // User playlists if logged in and vertical room exists
+    let foot_y = h - 128.0;
+    if !m.user_made.is_empty() && y + 52.0 < foot_y {
+        y += 10.0;
         c.label_color("我的歌单", 24.0, y, 11.5, 600, pal.muted)?;
         y += 16.0;
-        let max_y = h - 148.0;
+        let max_y = foot_y - 8.0;
         for pl in m.user_made.clone().iter().take(6) {
-            if y + 32.0 > max_y {
+            if y + 30.0 > max_y {
                 break;
             }
-            let ir = rect(12.0, y, SIDEBAR_W - 24.0, 32.0);
+            let ir = rect(12.0, y, SIDEBAR_W - 24.0, 29.0);
             let action = Action::OpenPlaylist(pl.id);
             m.hits.push(ir, action);
             let selected = m.page == Page::Playlist(pl.id);
@@ -178,19 +224,18 @@ fn draw_sidebar(c: &mut Canvas, m: &mut Model, pal: Palette, h: f32) -> Result<(
             c.label_color(
                 &pl.name,
                 ir.left + 12.0,
-                ir.top + 16.0,
-                12.5,
+                ir.top + 14.5,
+                12.0,
                 500,
                 if selected { pal.accent } else { pal.text },
             )?;
             c.pop();
-            y += 34.0;
+            y += 31.0;
         }
     }
 
     // Footer: Open local files, Settings, Account
-    let foot_y = h - 134.0;
-    let open_r = rect(12.0, foot_y, SIDEBAR_W - 24.0, 34.0);
+    let open_r = rect(12.0, foot_y, SIDEBAR_W - 24.0, 32.0);
     m.hits.push(open_r, Action::OpenFiles);
     if is_active(m, Action::OpenFiles) {
         c.pane_color(open_r, CORNER_SM, pal.hover);
@@ -198,13 +243,13 @@ fn draw_sidebar(c: &mut Canvas, m: &mut Model, pal: Palette, h: f32) -> Result<(
     c.label_color(
         "打开音频文件…",
         open_r.left + 14.0,
-        open_r.top + 17.0,
-        13.0,
+        open_r.top + 16.0,
+        12.5,
         500,
         pal.muted,
     )?;
 
-    let set_r = rect(12.0, foot_y + 38.0, SIDEBAR_W - 24.0, 34.0);
+    let set_r = rect(12.0, foot_y + 35.0, SIDEBAR_W - 24.0, 32.0);
     m.hits.push(
         set_r,
         Action::OpenModal(Modal::Settings(SettingsTab::Appearance)),
@@ -218,13 +263,13 @@ fn draw_sidebar(c: &mut Canvas, m: &mut Model, pal: Palette, h: f32) -> Result<(
     c.label_color(
         "设置",
         set_r.left + 14.0,
-        set_r.top + 17.0,
-        13.0,
+        set_r.top + 16.0,
+        12.5,
         500,
         pal.text,
     )?;
 
-    let acc_r = rect(12.0, foot_y + 78.0, SIDEBAR_W - 24.0, 42.0);
+    let acc_r = rect(12.0, foot_y + 73.0, SIDEBAR_W - 24.0, 42.0);
     m.hits.push(acc_r, Action::OpenModal(Modal::Login));
     c.pane_color(
         acc_r,
@@ -245,6 +290,12 @@ fn draw_sidebar(c: &mut Canvas, m: &mut Model, pal: Palette, h: f32) -> Result<(
         12.0,
         pal.accent.with_alpha(0.24),
     );
+    c.clip(rect(
+        acc_r.left + 38.0,
+        acc_r.top,
+        acc_r.right - acc_r.left - 46.0,
+        42.0,
+    ));
     c.label_color(
         acc_label,
         acc_r.left + 40.0,
@@ -253,6 +304,7 @@ fn draw_sidebar(c: &mut Canvas, m: &mut Model, pal: Palette, h: f32) -> Result<(
         600,
         pal.text,
     )?;
+    c.pop();
     Ok(())
 }
 
@@ -265,8 +317,13 @@ fn draw_discovery_page(
     _h: f32,
 ) -> Result<()> {
     let mut y = 34.0 - m.scroll_y;
+    let inner_w = (w - PAGE_PAD * 2.0).max(200.0);
     c.label_color("发现", x + PAGE_PAD, y, 28.0, 800, pal.text)?;
-    y += 44.0;
+    y += 38.0;
+
+    // Interactive 4-card Calendar Deck (Daily / Personal FM / Podcast / Cloud & Local)
+    let deck_h = view_pages::draw_discovery_deck(c, m, pal, x + PAGE_PAD, y, inner_w)?;
+    y += deck_h + 28.0;
 
     if m.discovery_loading && m.discovery_playlists.is_empty() {
         c.label_color(
@@ -303,7 +360,6 @@ fn draw_discovery_page(
     c.label_color("推荐歌单", x + PAGE_PAD, y, 18.0, 700, pal.text)?;
     y += 24.0;
 
-    let inner_w = (w - PAGE_PAD * 2.0).max(200.0);
     let cols = ((inner_w / 168.0).floor() as usize).clamp(3, 6);
     let gap = 16.0;
     let card_w = (inner_w - gap * (cols as f32 - 1.0)) / cols as f32;
@@ -513,24 +569,31 @@ fn draw_search_page(
     )?;
     y += 56.0;
 
-    // Tabs: 单曲 / 歌单 / 专辑
+    // Tabs: 单曲 / 歌手 / 歌单 / 专辑 / 播客
     let tabs = [
         (SearchTab::Songs, "单曲"),
+        (SearchTab::Artists, "歌手"),
         (SearchTab::Playlists, "歌单"),
         (SearchTab::Albums, "专辑"),
+        (SearchTab::Podcasts, "播客"),
     ];
-    c.pane_color(rect(x + PAGE_PAD, y, 210.0, 30.0), 15.0, pal.surface);
+    let tab_w = 64.0;
+    c.pane_color(
+        rect(x + PAGE_PAD, y, tabs.len() as f32 * tab_w + 6.0, 30.0),
+        15.0,
+        pal.surface,
+    );
     for (i, (tab, lbl)) in tabs.into_iter().enumerate() {
-        let ir = rect(x + PAGE_PAD + 3.0 + i as f32 * 68.0, y + 3.0, 68.0, 24.0);
+        let ir = rect(x + PAGE_PAD + 3.0 + i as f32 * tab_w, y + 3.0, tab_w, 24.0);
         let action = Action::SetSearchTab(tab);
         m.hits.push(ir, action);
         if m.search_tab == tab {
             c.pane_color(ir, 12.0, pal.accent);
         }
-        let t = c.layout_weight(lbl, 12.5, 600, 68.0)?;
+        let t = c.layout_weight(lbl, 12.5, 600, tab_w)?;
         c.text_colored(
             &t,
-            ir.left + (68.0 - t.width) * 0.5,
+            ir.left + (tab_w - t.width) * 0.5,
             ir.top + 12.0,
             if m.search_tab == tab {
                 WHITE
@@ -570,6 +633,44 @@ fn draw_search_page(
                     &songs,
                     Action::PlaySearchSong,
                 )?;
+            }
+        }
+        SearchTab::Artists => {
+            let artists = m.search_result.artists.clone();
+            if artists.is_empty() {
+                c.label_color(
+                    "未找到相关歌手",
+                    x + PAGE_PAD,
+                    y + 16.0,
+                    13.5,
+                    400,
+                    pal.muted,
+                )?;
+            } else {
+                for (i, ar) in artists.iter().enumerate() {
+                    let ry = y + i as f32 * 60.0;
+                    let rr = rect(x + PAGE_PAD, ry, inner_w, 54.0);
+                    let action = Action::OpenArtist(ar.id);
+                    m.hits.push(rr, action);
+                    if is_active(m, action) {
+                        c.pane_color(rr, CORNER_MD, pal.hover);
+                    }
+                    let av = rect(rr.left + 8.0, ry + 7.0, 40.0, 40.0);
+                    c.pane_color(av, 20.0, pal.surface);
+                    if let Some((key, pixels)) = m.request_thumb(ar.cover()) {
+                        let pixels = pixels.to_vec();
+                        let _ = c.artwork_cached(av, 20.0, key, THUMB_SIDE, &pixels);
+                    }
+                    c.label_color(&ar.name, av.right + 14.0, ry + 20.0, 14.0, 600, pal.text)?;
+                    c.label_color(
+                        &format!("{} 首单曲  ·  {} 张专辑", ar.music_size, ar.album_size),
+                        av.right + 14.0,
+                        ry + 38.0,
+                        12.0,
+                        400,
+                        pal.muted,
+                    )?;
+                }
             }
         }
         SearchTab::Playlists => {
@@ -612,6 +713,38 @@ fn draw_search_page(
                     400,
                     pal.muted,
                 )?;
+            }
+        }
+        SearchTab::Podcasts => {
+            let pods = m.search_result.podcasts.clone();
+            if pods.is_empty() {
+                c.label_color(
+                    "未找到相关播客",
+                    x + PAGE_PAD,
+                    y + 16.0,
+                    13.5,
+                    400,
+                    pal.muted,
+                )?;
+            } else {
+                for (i, pod) in pods.iter().enumerate() {
+                    let ry = y + i as f32 * 60.0;
+                    let rr = rect(x + PAGE_PAD, ry, inner_w, 54.0);
+                    let action = Action::OpenPodcast(pod.id);
+                    m.hits.push(rr, action);
+                    if is_active(m, action) {
+                        c.pane_color(rr, CORNER_MD, pal.hover);
+                    }
+                    c.label_color(&pod.name, rr.left + 14.0, ry + 19.0, 14.0, 600, pal.text)?;
+                    c.label_color(
+                        &format!("{}  ·  {} 期节目", pod.dj.nickname, pod.program_count),
+                        rr.left + 14.0,
+                        ry + 38.0,
+                        12.0,
+                        400,
+                        pal.muted,
+                    )?;
+                }
             }
         }
     }
@@ -896,7 +1029,7 @@ fn draw_album_detail(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_online_track_rows(
+pub(crate) fn draw_online_track_rows(
     c: &mut Canvas,
     m: &mut Model,
     pal: Palette,
@@ -935,7 +1068,7 @@ fn draw_online_track_rows(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_song_row(
+pub(crate) fn draw_song_row(
     c: &mut Canvas,
     pal: Palette,
     r: Rect,
@@ -998,7 +1131,7 @@ fn draw_song_row(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_pill_button(
+pub(crate) fn draw_pill_button(
     c: &mut Canvas,
     m: &mut Model,
     pal: Palette,
@@ -1042,8 +1175,8 @@ fn draw_player_bar(c: &mut Canvas, m: &mut Model, pal: Palette, w: f32, h: f32) 
     c.pane_color(bar_r, CORNER_LG, pal.bar_bg);
     c.pane_outline(bar_r, CORNER_LG, pal.hairline, 1.0);
 
-    // Left: Cover + Track Info (click opens Now Playing!)
-    let left_w = (bar_w * 0.28).clamp(160.0, 260.0);
+    // Left: Cover + Track Info (click opens Now Playing, artist jumps to Artist page) + Like
+    let left_w = (bar_w * 0.22).clamp(132.0, 218.0);
     let info_r = rect(bar_x + 12.0, bar_y + 12.0, left_w, 52.0);
     m.hits.push(info_r, Action::OpenNowPlaying);
     let cov_r = rect(info_r.left, info_r.top, 52.0, 52.0);
@@ -1058,41 +1191,76 @@ fn draw_player_bar(c: &mut Canvas, m: &mut Model, pal: Palette, w: f32, h: f32) 
             pal.faint.alpha,
         );
     }
-    let (title, artist) = m
+    let (title, artist, artist_id) = m
         .current_track()
         .map(|t| {
             (
                 if t.title.is_empty() {
-                    "未播放"
+                    "未播放".to_owned()
                 } else {
-                    t.title.as_str()
+                    t.title.clone()
                 },
                 if t.artist.is_empty() {
-                    "点击选择歌曲"
+                    "点击选择歌曲".to_owned()
                 } else {
-                    t.artist.as_str()
+                    t.artist.clone()
                 },
+                t.artist_id,
             )
         })
-        .unwrap_or(("Cloudy-RS", "点击选择歌曲或拖入音频"));
-    c.clip(rect(cov_r.right + 12.0, info_r.top, left_w - 64.0, 52.0));
+        .unwrap_or_else(|| ("Cloudy-RS".into(), "点击选择歌曲或拖入音频".into(), 0));
+    let text_clip_w = (left_w - 64.0).max(60.0);
+    c.clip(rect(cov_r.right + 12.0, info_r.top, text_clip_w, 52.0));
     c.label_color(
-        title,
+        &title,
         cov_r.right + 12.0,
         info_r.top + 17.0,
         13.5,
         600,
         pal.text,
     )?;
-    c.label_color(
-        artist,
-        cov_r.right + 12.0,
-        info_r.top + 36.0,
-        12.0,
-        400,
-        pal.muted,
-    )?;
+    if artist_id > 0 {
+        let art_r = rect(cov_r.right + 12.0, info_r.top + 27.0, text_clip_w, 20.0);
+        m.hits.push(art_r, Action::OpenArtist(artist_id));
+        c.label_color(
+            &artist,
+            cov_r.right + 12.0,
+            info_r.top + 36.0,
+            12.0,
+            400,
+            if is_active(m, Action::OpenArtist(artist_id)) {
+                pal.accent
+            } else {
+                pal.muted
+            },
+        )?;
+    } else {
+        c.label_color(
+            &artist,
+            cov_r.right + 12.0,
+            info_r.top + 36.0,
+            12.0,
+            400,
+            pal.muted,
+        )?;
+    }
     c.pop();
+
+    // Heart (Like) button beside track info when space permits
+    let like_r = rect(info_r.right + 4.0, bar_y + 24.0, 28.0, 28.0);
+    m.hits.push(like_r, Action::ToggleLikeCurrent);
+    if is_active(m, Action::ToggleLikeCurrent) {
+        c.pane_color(like_r, 14.0, pal.hover);
+    }
+    let liked = m.is_current_liked();
+    let ht = c.layout_weight(if liked { "♥" } else { "♡" }, 14.5, 600, 28.0)?;
+    c.text_colored(
+        &ht,
+        like_r.left + (28.0 - ht.width) * 0.5,
+        like_r.top + 14.0,
+        if liked { pal.accent.rgb } else { pal.muted.rgb },
+        0.92,
+    );
 
     // Center: Transport + Progress bar
     let cx = bar_x + bar_w * 0.5;
@@ -1118,7 +1286,7 @@ fn draw_player_bar(c: &mut Canvas, m: &mut Model, pal: Palette, w: f32, h: f32) 
         }
     }
 
-    let seek_w = (bar_w * 0.36).clamp(180.0, 380.0);
+    let seek_w = (bar_w * 0.30).clamp(140.0, 340.0);
     let sx = cx - seek_w * 0.5;
     let sy = bar_y + 57.0;
     let pos = m.time();
@@ -1148,32 +1316,32 @@ fn draw_player_bar(c: &mut Canvas, m: &mut Model, pal: Palette, w: f32, h: f32) 
     let dl = c.layout_weight(&format_clock(dur), 10.5, 400, 50.0)?;
     c.text_colored(&dl, sx + seek_w + 8.0, sy, pal.muted.rgb, pal.muted.alpha);
 
-    // Right: Expand vector chevron, Queue, Effects, Desktop lyrics, Volume
-    let mut rx = bar_r.right - 14.0;
-    let exp_r = rect(rx - 30.0, bar_y + 23.0, 30.0, 30.0);
+    // Right: Expand vector chevron, Mini, Queue, Comments, Download, Effects, Desktop lyrics, Volume
+    let mut rx = bar_r.right - 12.0;
+    let exp_r = rect(rx - 28.0, bar_y + 24.0, 28.0, 28.0);
     m.hits.push(exp_r, Action::OpenNowPlaying);
     if is_active(m, Action::OpenNowPlaying) {
-        c.pane_color(exp_r, 15.0, pal.hover);
+        c.pane_color(exp_r, 14.0, pal.hover);
     }
-    let ecx = exp_r.left + 15.0;
-    let ecy = exp_r.top + 15.0;
+    let ecx = exp_r.left + 14.0;
+    let ecy = exp_r.top + 14.0;
     c.stroke_colored(
-        (ecx - 5.5, ecy + 2.5),
-        (ecx, ecy - 3.0),
+        (ecx - 5.0, ecy + 2.5),
+        (ecx, ecy - 2.5),
         1.8,
         pal.text.rgb,
         0.82,
     );
     c.stroke_colored(
-        (ecx, ecy - 3.0),
-        (ecx + 5.5, ecy + 2.5),
+        (ecx, ecy - 2.5),
+        (ecx + 5.0, ecy + 2.5),
         1.8,
         pal.text.rgb,
         0.82,
     );
-    rx -= 36.0;
+    rx -= 32.0;
 
-    let tools = [
+    let mut tools: Vec<(Action, &str, bool)> = vec![
         (
             Action::OpenModal(Modal::QueueDrawer),
             "队列",
@@ -1186,30 +1354,39 @@ fn draw_player_bar(c: &mut Canvas, m: &mut Model, pal: Palette, w: f32, h: f32) 
         ),
         (Action::ToggleDesktopLyrics, "词", m.settings.desktop_lyrics),
     ];
+    if bar_w >= 760.0 {
+        tools.insert(0, (Action::ToggleMiniMode, "迷", m.mini_mode));
+        tools.insert(2, (Action::OpenComments, "评", m.modal == Modal::Comments));
+        tools.insert(3, (Action::DownloadCurrent, "↓", false));
+    }
+
     for (action, lbl, active) in tools {
-        let t = c.layout_weight(lbl, 12.0, 600, 60.0)?;
-        let bw = (t.width + 16.0).max(28.0);
+        let t = c.layout_weight(lbl, 11.5, 600, 56.0)?;
+        let bw = (t.width + 13.0).max(26.0);
+        if rx - bw < sx + seek_w + 42.0 {
+            break;
+        }
         rx -= bw;
-        let br = rect(rx, bar_y + 23.0, bw, 30.0);
+        let br = rect(rx, bar_y + 24.0, bw, 28.0);
         m.hits.push(br, action);
         if active {
-            c.pane_color(br, 15.0, pal.accent.with_alpha(0.18));
+            c.pane_color(br, 14.0, pal.accent.with_alpha(0.18));
         } else if is_active(m, action) {
-            c.pane_color(br, 15.0, pal.hover);
+            c.pane_color(br, 14.0, pal.hover);
         }
         c.text_colored(
             &t,
             br.left + (bw - t.width) * 0.5,
-            br.top + 15.0,
+            br.top + 14.0,
             if active { pal.accent.rgb } else { pal.text.rgb },
             0.9,
         );
-        rx -= 6.0;
+        rx -= 4.0;
     }
 
     // Mini volume slider when bar is wide enough
-    if rx > sx + seek_w + 110.0 {
-        let vw = 68.0;
+    if rx > sx + seek_w + 106.0 {
+        let vw = 56.0;
         rx -= vw + 6.0;
         let vr = rect(rx, bar_y + 28.0, vw, 20.0);
         m.hits.push(vr, Action::Slider(SliderKind::Volume));

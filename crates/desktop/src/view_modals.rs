@@ -6,12 +6,17 @@ use crate::{
     model::{Action, Modal, Model, SettingsTab, SliderKind},
     theme::{CORNER_LG, CORNER_MD, CORNER_SM, CORNER_XL, Color, DANGER, Palette, WHITE},
     view::is_active,
+    view_pages::short_path,
 };
 use cloudy_core::audio::effects::BANDS;
+use cloudy_netease::Comment;
 use cloudy_playback::Result;
 use cloudy_storage::{
     format_bytes,
-    settings::{ACCENT_SWATCHES, Appearance, AudioQuality, EFFECT_PRESETS, MotionLevel, ROOM_DEFS},
+    settings::{
+        ACCENT_SWATCHES, Appearance, AudioQuality, BackdropStyle, EFFECT_PRESETS, MotionLevel,
+        ROOM_DEFS,
+    },
 };
 
 pub fn draw_modal(c: &mut Canvas, m: &mut Model, pal: Palette) -> Result<()> {
@@ -30,6 +35,7 @@ pub fn draw_modal(c: &mut Canvas, m: &mut Model, pal: Palette) -> Result<()> {
         Modal::Effects => draw_effects_modal(c, m, pal)?,
         Modal::Login => draw_login_modal(c, m, pal)?,
         Modal::QueueDrawer => draw_queue_drawer(c, m, pal)?,
+        Modal::Comments => draw_comments_drawer(c, m, pal)?,
     }
     Ok(())
 }
@@ -99,14 +105,29 @@ fn draw_settings_modal(
 
     let cx = x + rail_w + 26.0;
     let cw = mw - rail_w - 52.0;
-    let mut cy = y + 32.0;
+    let heading = match tab {
+        SettingsTab::Appearance => "外观与界面",
+        SettingsTab::Playback => "歌词与播放",
+        SettingsTab::LocalCache => "本地与缓存",
+        SettingsTab::About => "关于",
+    };
+    c.label_color(heading, cx, y + 30.0, 18.0, 700, pal.text)?;
+    let viewport_top = y + 54.0;
+    let viewport_h = (mh - 72.0).max(120.0);
+    let max_scroll = match tab {
+        SettingsTab::Playback => (48.0 * 12.0 + 36.0 - viewport_h).max(0.0),
+        SettingsTab::LocalCache => (144.0 + 26.0 + 48.0 * 5.0 - viewport_h).max(0.0),
+        _ => 0.0,
+    };
+    m.modal_scroll_y = m.modal_scroll_y.clamp(0.0, max_scroll);
+    let body_r = rect(cx - 4.0, viewport_top, cw + 14.0, viewport_h);
+    c.clip(body_r);
+    let mut cy = viewport_top + 4.0 - m.modal_scroll_y;
 
     match tab {
         SettingsTab::Appearance => {
-            c.label_color("外观与界面", cx, cy, 18.0, 700, pal.text)?;
-            cy += 28.0;
             // Group card with 48px rows per AGENTS.md "Settings rows"
-            let card = rect(cx, cy, cw, 48.0 * 4.0);
+            let card = rect(cx, cy, cw, 48.0 * 6.0);
             c.pane_color(card, CORNER_MD, pal.card);
             c.pane_outline(card, CORNER_MD, pal.hairline, 1.0);
 
@@ -137,12 +158,32 @@ fn draw_settings_modal(
             )?;
             draw_row_divider(c, pal, cx, cy + 48.0, cw);
 
-            // Row 2: Motion segmented
-            draw_row_segmented(
+            // Row 2: Now Playing dynamic backdrop value selector
+            let next_bd = {
+                let all = BackdropStyle::ALL;
+                let idx = all
+                    .iter()
+                    .position(|&s| s == m.settings.backdrop)
+                    .unwrap_or(0);
+                all[(idx + 1) % all.len()]
+            };
+            draw_row_value(
                 c,
                 m,
                 pal,
                 rect(cx, cy + 48.0, cw, 48.0),
+                "播放页背景",
+                m.settings.backdrop.label(),
+                Action::SetBackdrop(next_bd),
+            )?;
+            draw_row_divider(c, pal, cx, cy + 96.0, cw);
+
+            // Row 3: Motion segmented
+            draw_row_segmented(
+                c,
+                m,
+                pal,
+                rect(cx, cy + 96.0, cw, 48.0),
                 "界面动画",
                 &[
                     (
@@ -162,10 +203,22 @@ fn draw_settings_modal(
                     ),
                 ],
             )?;
-            draw_row_divider(c, pal, cx, cy + 96.0, cw);
+            draw_row_divider(c, pal, cx, cy + 144.0, cw);
 
-            // Row 3: Accent swatches + cover color
-            let sw_row = rect(cx, cy + 96.0, cw, 48.0);
+            // Row 4: Power saver switch
+            draw_row_switch(
+                c,
+                m,
+                pal,
+                rect(cx, cy + 144.0, cw, 48.0),
+                "省电模式",
+                m.settings.power_saver,
+                Action::TogglePowerSaver,
+            )?;
+            draw_row_divider(c, pal, cx, cy + 192.0, cw);
+
+            // Row 5: Accent swatches + cover color
+            let sw_row = rect(cx, cy + 192.0, cw, 48.0);
             c.label_color(
                 "主题色",
                 sw_row.left + 16.0,
@@ -215,36 +268,25 @@ fn draw_settings_modal(
                 }
                 sx -= 8.0;
             }
-            draw_row_divider(c, pal, cx, cy + 144.0, cw);
+            draw_row_divider(c, pal, cx, cy + 240.0, cw);
 
-            // Row 4: Close behavior
+            // Row 6: Close behavior
             draw_row_switch(
                 c,
                 m,
                 pal,
-                rect(cx, cy + 144.0, cw, 48.0),
+                rect(cx, cy + 240.0, cw, 48.0),
                 "关闭窗口时隐藏到托盘",
                 m.settings.close_to_tray,
                 Action::ToggleCloseToTray,
             )?;
         }
         SettingsTab::Playback => {
-            c.label_color("歌词与播放", cx, cy, 18.0, 700, pal.text)?;
-            cy += 28.0;
-            let card = rect(cx, cy, cw, 48.0 * 7.0);
-            c.pane_color(card, CORNER_MD, pal.card);
-            c.pane_outline(card, CORNER_MD, pal.hairline, 1.0);
+            // Group 1: Audio & Playback (6 rows)
+            let card1 = rect(cx, cy, cw, 48.0 * 6.0);
+            c.pane_color(card1, CORNER_MD, pal.card);
+            c.pane_outline(card1, CORNER_MD, pal.hairline, 1.0);
 
-            // Quality segmented/cycle
-            let q_row = rect(cx, cy, cw, 48.0);
-            c.label_color(
-                "在线播放音质",
-                q_row.left + 16.0,
-                q_row.top + 24.0,
-                14.0,
-                500,
-                pal.text,
-            )?;
             let next_q = match m.settings.quality {
                 AudioQuality::Standard => AudioQuality::Exhigh,
                 AudioQuality::Higher | AudioQuality::Exhigh => AudioQuality::Lossless,
@@ -252,20 +294,15 @@ fn draw_settings_modal(
                 AudioQuality::Hires => AudioQuality::Jymaster,
                 AudioQuality::Jymaster => AudioQuality::Standard,
             };
-            let q_btn = rect(q_row.right - 120.0, q_row.top + 9.0, 104.0, 30.0);
-            m.hits.push(q_btn, Action::SetQuality(next_q));
-            if is_active(m, Action::SetQuality(next_q)) {
-                c.pane_color(q_btn, CORNER_SM, pal.hover);
-            }
-            let ql = format!("{}  ⌄", m.settings.quality.label());
-            let qt = c.layout_weight(&ql, 13.5, 600, 120.0)?;
-            c.text_colored(
-                &qt,
-                q_btn.right - qt.width - 8.0,
-                q_btn.top + 15.0,
-                pal.accent.rgb,
-                1.0,
-            );
+            draw_row_value(
+                c,
+                m,
+                pal,
+                rect(cx, cy, cw, 48.0),
+                "在线播放音质",
+                m.settings.quality.label(),
+                Action::SetQuality(next_q),
+            )?;
             draw_row_divider(c, pal, cx, cy + 48.0, cw);
 
             draw_row_switch(
@@ -273,9 +310,95 @@ fn draw_settings_modal(
                 m,
                 pal,
                 rect(cx, cy + 48.0, cw, 48.0),
+                "响度均衡",
+                m.settings.normalize_loudness,
+                Action::ToggleNormalizeLoudness,
+            )?;
+            draw_row_divider(c, pal, cx, cy + 96.0, cw);
+
+            let speed_lbl = format!("{:.2}×", m.settings.playback_speed);
+            draw_row_value(
+                c,
+                m,
+                pal,
+                rect(cx, cy + 96.0, cw, 48.0),
+                "播放倍速",
+                &speed_lbl,
+                Action::CycleSpeed,
+            )?;
+            draw_row_divider(c, pal, cx, cy + 144.0, cw);
+
+            let fade_lbl = if m.settings.fade_ms == 0 {
+                "关闭".to_owned()
+            } else {
+                format!("{} ms", m.settings.fade_ms)
+            };
+            draw_row_value(
+                c,
+                m,
+                pal,
+                rect(cx, cy + 144.0, cw, 48.0),
+                "切歌淡入",
+                &fade_lbl,
+                Action::CycleFade,
+            )?;
+            draw_row_divider(c, pal, cx, cy + 192.0, cw);
+
+            let dev_lbl = if m.settings.audio_device.is_empty() {
+                "系统默认".to_owned()
+            } else {
+                let s = &m.settings.audio_device;
+                if s.chars().count() > 16 {
+                    format!("{}…", s.chars().take(15).collect::<String>())
+                } else {
+                    s.clone()
+                }
+            };
+            draw_row_value(
+                c,
+                m,
+                pal,
+                rect(cx, cy + 192.0, cw, 48.0),
+                "音频输出设备",
+                &dev_lbl,
+                Action::CycleAudioDevice,
+            )?;
+            draw_row_divider(c, pal, cx, cy + 240.0, cw);
+
+            draw_row_switch(
+                c,
+                m,
+                pal,
+                rect(cx, cy + 240.0, cw, 48.0),
+                "Discord 播放状态",
+                m.settings.discord_rpc,
+                Action::ToggleDiscordRpc,
+            )?;
+
+            // Group 2: Lyrics (6 rows, scrollable within modal)
+            cy += 48.0 * 6.0 + 18.0;
+            let card2 = rect(cx, cy, cw, 48.0 * 6.0);
+            c.pane_color(card2, CORNER_MD, pal.card);
+            c.pane_outline(card2, CORNER_MD, pal.hairline, 1.0);
+
+            draw_row_switch(
+                c,
+                m,
+                pal,
+                rect(cx, cy, cw, 48.0),
                 "歌词景深模糊",
                 m.settings.lyric_blur,
                 Action::ToggleLyricBlur,
+            )?;
+            draw_row_divider(c, pal, cx, cy + 48.0, cw);
+            draw_row_switch(
+                c,
+                m,
+                pal,
+                rect(cx, cy + 48.0, cw, 48.0),
+                "演唱行柔光效果",
+                m.settings.lyric_glow,
+                Action::ToggleLyricGlow,
             )?;
             draw_row_divider(c, pal, cx, cy + 96.0, cw);
             draw_row_switch(
@@ -283,9 +406,9 @@ fn draw_settings_modal(
                 m,
                 pal,
                 rect(cx, cy + 96.0, cw, 48.0),
-                "演唱行柔光效果",
-                m.settings.lyric_glow,
-                Action::ToggleLyricGlow,
+                "显示翻译歌词",
+                m.settings.lyric_trans,
+                Action::ToggleTrans,
             )?;
             draw_row_divider(c, pal, cx, cy + 144.0, cw);
             draw_row_switch(
@@ -293,9 +416,9 @@ fn draw_settings_modal(
                 m,
                 pal,
                 rect(cx, cy + 144.0, cw, 48.0),
-                "显示翻译歌词",
-                m.settings.lyric_trans,
-                Action::ToggleTrans,
+                "显示音译歌词",
+                m.settings.lyric_roman,
+                Action::ToggleRoman,
             )?;
             draw_row_divider(c, pal, cx, cy + 192.0, cw);
             draw_row_switch(
@@ -303,9 +426,9 @@ fn draw_settings_modal(
                 m,
                 pal,
                 rect(cx, cy + 192.0, cw, 48.0),
-                "显示音译歌词",
-                m.settings.lyric_roman,
-                Action::ToggleRoman,
+                "桌面悬浮歌词",
+                m.settings.desktop_lyrics,
+                Action::ToggleDesktopLyrics,
             )?;
             draw_row_divider(c, pal, cx, cy + 240.0, cw);
             draw_row_switch(
@@ -313,42 +436,41 @@ fn draw_settings_modal(
                 m,
                 pal,
                 rect(cx, cy + 240.0, cw, 48.0),
-                "桌面悬浮歌词",
-                m.settings.desktop_lyrics,
-                Action::ToggleDesktopLyrics,
-            )?;
-            draw_row_divider(c, pal, cx, cy + 288.0, cw);
-            draw_row_switch(
-                c,
-                m,
-                pal,
-                rect(cx, cy + 288.0, cw, 48.0),
                 "锁定桌面歌词（鼠标穿透）",
                 m.settings.desktop_lyrics_locked,
                 Action::ToggleDesktopLyricsLock,
             )?;
         }
         SettingsTab::LocalCache => {
-            c.label_color("本地与缓存", cx, cy, 18.0, 700, pal.text)?;
-            cy += 28.0;
-
-            // Cache group
-            let cache_card = rect(cx, cy, cw, 96.0);
+            // Cache & Download directory group (3 rows)
+            let cache_card = rect(cx, cy, cw, 144.0);
             c.pane_color(cache_card, CORNER_MD, pal.card);
             c.pane_outline(cache_card, CORNER_MD, pal.hairline, 1.0);
+            let dl_short = short_path(&m.download_dir());
+            draw_row_value(
+                c,
+                m,
+                pal,
+                rect(cx, cy, cw, 48.0),
+                "下载保存位置",
+                &dl_short,
+                Action::ChooseDownloadDir,
+            )?;
+            draw_row_divider(c, pal, cx, cy + 48.0, cw);
+
             let used = format!("已用 {}", format_bytes(m.dirs.cache_size_bytes()));
-            c.label_color("音频与封面缓存", cx + 16.0, cy + 24.0, 14.0, 500, pal.text)?;
+            c.label_color("音频与封面缓存", cx + 16.0, cy + 72.0, 14.0, 500, pal.text)?;
             let ut = c.layout_weight(&used, 13.5, 500, 160.0)?;
             c.text_colored(
                 &ut,
                 cx + cw - 16.0 - ut.width,
-                cy + 24.0,
+                cy + 72.0,
                 pal.muted.rgb,
                 pal.muted.alpha,
             );
-            draw_row_divider(c, pal, cx, cy + 48.0, cw);
+            draw_row_divider(c, pal, cx, cy + 96.0, cw);
 
-            let clr_r = rect(cx, cy + 48.0, cw, 48.0);
+            let clr_r = rect(cx, cy + 96.0, cw, 48.0);
             m.hits.push(clr_r, Action::ClearCache);
             if is_active(m, Action::ClearCache) {
                 c.pane_color(clr_r, CORNER_SM, pal.hover);
@@ -356,7 +478,7 @@ fn draw_settings_modal(
             c.label_color(
                 "清理缓存",
                 cx + 16.0,
-                cy + 72.0,
+                cy + 120.0,
                 14.0,
                 600,
                 if is_active(m, Action::ClearCache) {
@@ -366,7 +488,7 @@ fn draw_settings_modal(
                 },
             )?;
 
-            cy += 118.0;
+            cy += 166.0;
             c.label_color("本地音乐文件夹", cx, cy, 13.0, 600, pal.muted)?;
             cy += 18.0;
             let folder_count = m.settings.local_folders.len();
@@ -376,7 +498,7 @@ fn draw_settings_modal(
             c.pane_outline(fcard, CORNER_MD, pal.hairline, 1.0);
             for (i, f) in m.settings.local_folders.clone().iter().take(4).enumerate() {
                 let ry = cy + i as f32 * 48.0;
-                let s = f.to_string_lossy();
+                let s = short_path(f);
                 c.label_color(&s, cx + 16.0, ry + 24.0, 13.0, 500, pal.text)?;
                 let rm = rect(cx + cw - 58.0, ry + 10.0, 44.0, 28.0);
                 m.hits.push(rm, Action::RemoveLocalFolder(i));
@@ -408,33 +530,47 @@ fn draw_settings_modal(
         SettingsTab::About => {
             c.label_color("Cloudy-RS", cx, cy + 4.0, 24.0, 800, pal.text)?;
             c.label_color(
-                "纯 Rust 原生网易云音乐客户端（v1.5.1 基线）",
+                "纯 Rust 原生网易云音乐客户端（Windows + Linux）",
                 cx,
                 cy + 36.0,
                 13.5,
                 500,
                 pal.muted,
             )?;
-            let info_r = rect(cx, cy + 64.0, cw, 168.0);
+            let info_r = rect(cx, cy + 64.0, cw, 204.0);
             c.pane_color(info_r, CORNER_MD, pal.card);
             c.pane_outline(info_r, CORNER_MD, pal.hairline, 1.0);
             let lines = [
-                "音频内核：Symphonia 无损解码 + CPAL/WASAPI + Rust FFT/DSP 音效",
-                "歌词引擎：Rust LRC/YRC 逐字时间轴 + Apple Music 弹簧滚动与景深模糊",
-                "网络接口：纯 Rust EAPI 加密、扫码登录与离线音频/封面磁盘缓存",
+                "音频内核：Symphonia 无损解码 + CPAL/WASAPI + ReplayGain/倍速/淡入/DSP",
+                "歌词引擎：Rust LRC/YRC 逐字时间轴 + 5 种动态背景 + Apple Music 弹簧模糊",
+                "完整业务：发现、日推、私人 FM、歌手、播客、云盘、评论、离线下载、迷你窗",
+                "系统集成：托盘/全局热键/桌面歌词 + 跨平台纯 Rust Discord Rich Presence",
                 "数据目录：独立 Cloudy-RS 隔离配置，不改动原 Go 版 Cloudy 数据",
             ];
             for (i, line) in lines.into_iter().enumerate() {
                 c.label_color(
                     line,
                     cx + 16.0,
-                    info_r.top + 28.0 + i as f32 * 34.0,
-                    13.0,
+                    info_r.top + 28.0 + i as f32 * 36.0,
+                    12.5,
                     400,
                     pal.text,
                 )?;
             }
         }
+    }
+    c.pop();
+    if max_scroll > 4.0 {
+        let track_h = viewport_h - 8.0;
+        let total_h = viewport_h + max_scroll;
+        let thumb_h = ((viewport_h / total_h) * track_h).clamp(32.0, track_h);
+        let frac = (m.modal_scroll_y / max_scroll).clamp(0.0, 1.0);
+        let thumb_y = viewport_top + 4.0 + (track_h - thumb_h) * frac;
+        c.pane_color(
+            rect(cx + cw + 8.0, thumb_y, 4.0, thumb_h),
+            2.0,
+            pal.faint.with_alpha(0.45),
+        );
     }
     Ok(())
 }
@@ -789,7 +925,10 @@ fn draw_queue_drawer(c: &mut Canvas, m: &mut Model, pal: Palette) -> Result<()> 
     let list_h = (dr.bottom - list_top - 12.0).max(60.0);
     c.clip(rect(dr.left + 8.0, list_top, dw - 16.0, list_h));
     for (i, tr) in m.queue_tracks.clone().iter().enumerate() {
-        let ry = list_top + i as f32 * 52.0;
+        let ry = list_top + i as f32 * 52.0 - m.modal_scroll_y;
+        if ry + 52.0 < list_top {
+            continue;
+        }
         if ry > dr.bottom {
             break;
         }
@@ -813,6 +952,199 @@ fn draw_queue_drawer(c: &mut Canvas, m: &mut Model, pal: Palette) -> Result<()> 
         c.label_color(&tr.artist, rr.left + 12.0, ry + 34.0, 11.5, 400, pal.muted)?;
     }
     c.pop();
+    Ok(())
+}
+
+/// Right slide-over Comments Drawer showing Hot & Latest comments with like toggles.
+fn draw_comments_drawer(c: &mut Canvas, m: &mut Model, pal: Palette) -> Result<()> {
+    let dw = 420.0f32.min(c.width - 40.0);
+    let dr = rect(c.width - dw - 16.0, 16.0, dw, c.height - 32.0);
+    c.shadow(dr, CORNER_LG, 16, 12.0, 0.38);
+    c.pane_color(dr, CORNER_LG, pal.modal_bg);
+    c.pane_outline(dr, CORNER_LG, pal.hairline, 1.0);
+    m.hits.push(dr, Action::ModalBody);
+
+    let total = m.comments.as_ref().map(|p| p.total).unwrap_or(0);
+    let heading = if total > 0 {
+        format!("歌曲评论（{total}）")
+    } else {
+        "歌曲评论".into()
+    };
+    c.label_color(&heading, dr.left + 20.0, dr.top + 28.0, 17.0, 700, pal.text)?;
+    let close_r = rect(dr.right - 40.0, dr.top + 14.0, 28.0, 28.0);
+    m.hits.push(close_r, Action::CloseModal);
+    if is_active(m, Action::CloseModal) {
+        c.pane_color(close_r, 14.0, pal.hover);
+    }
+    c.label_color(
+        "×",
+        close_r.left + 9.0,
+        close_r.top + 14.0,
+        16.0,
+        600,
+        pal.muted,
+    )?;
+
+    let list_top = dr.top + 56.0;
+    let list_h = (dr.bottom - list_top - 14.0).max(80.0);
+    c.clip(rect(dr.left + 12.0, list_top, dw - 24.0, list_h));
+
+    if m.comments_loading && m.comments.is_none() {
+        c.label_color(
+            "正在加载评论…",
+            dr.left + 20.0,
+            list_top + 24.0,
+            13.5,
+            400,
+            pal.muted,
+        )?;
+        c.pop();
+        return Ok(());
+    }
+    let Some(page) = m.comments.clone() else {
+        c.label_color(
+            "当前歌曲暂无在线评论。",
+            dr.left + 20.0,
+            list_top + 24.0,
+            13.5,
+            400,
+            pal.muted,
+        )?;
+        c.pop();
+        return Ok(());
+    };
+
+    let mut y = list_top - m.modal_scroll_y;
+    let card_x = dr.left + 14.0;
+    let card_w = dw - 28.0;
+
+    if !page.hot.is_empty() {
+        c.label_color("精彩评论", card_x + 4.0, y + 12.0, 13.0, 700, pal.accent)?;
+        y += 28.0;
+        for cm in &page.hot {
+            y += draw_comment_card(c, m, pal, card_x, y, card_w, cm, list_top, dr.bottom)? + 10.0;
+        }
+        y += 8.0;
+    }
+
+    if !page.latest.is_empty() {
+        c.label_color("最新评论", card_x + 4.0, y + 12.0, 13.0, 700, pal.muted)?;
+        y += 28.0;
+        for cm in &page.latest {
+            y += draw_comment_card(c, m, pal, card_x, y, card_w, cm, list_top, dr.bottom)? + 10.0;
+        }
+    }
+
+    c.pop();
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_comment_card(
+    c: &mut Canvas,
+    m: &mut Model,
+    pal: Palette,
+    x: f32,
+    y: f32,
+    w: f32,
+    cm: &Comment,
+    clip_top: f32,
+    clip_bottom: f32,
+) -> Result<f32> {
+    let text_w = (w - 28.0).max(120.0);
+    let body = c.layout_weight(&cm.content, 13.0, 400, text_w)?;
+    let card_h = (body.height + 58.0).max(74.0);
+    if y + card_h < clip_top || y > clip_bottom {
+        return Ok(card_h);
+    }
+
+    let r = rect(x, y, w, card_h);
+    c.pane_color(r, CORNER_MD, pal.card);
+    c.pane_outline(r, CORNER_MD, pal.hairline, 1.0);
+
+    // Header: nickname + IP/time
+    let name = if cm.user.nickname.is_empty() {
+        "网易云听众"
+    } else {
+        cm.user.nickname.as_str()
+    };
+    c.label_color(name, x + 14.0, y + 18.0, 12.5, 600, pal.text)?;
+    let meta = if !cm.ip_location.location.is_empty() && !cm.time_str.is_empty() {
+        format!("{} · {}", cm.time_str, cm.ip_location.location)
+    } else if !cm.time_str.is_empty() {
+        cm.time_str.clone()
+    } else {
+        cm.ip_location.location.clone()
+    };
+    if !meta.is_empty() {
+        let mt = c.layout_weight(&meta, 11.0, 400, 180.0)?;
+        c.text_colored(
+            &mt,
+            r.right - 14.0 - mt.width,
+            y + 18.0,
+            pal.faint.rgb,
+            pal.faint.alpha,
+        );
+    }
+
+    // Wrapped comment content
+    c.text_colored(
+        &body,
+        x + 14.0,
+        y + 32.0 + body.height * 0.5,
+        pal.text.rgb,
+        0.92,
+    );
+
+    // Bottom right Like toggle
+    let like_lbl = format!("{} {}", if cm.liked { "♥" } else { "♡" }, cm.liked_count);
+    let lt = c.layout_weight(&like_lbl, 11.5, 600, 96.0)?;
+    let lw = lt.width + 14.0;
+    let lr = rect(r.right - 10.0 - lw, r.bottom - 24.0, lw, 20.0);
+    let action = Action::LikeComment(cm.id, !cm.liked);
+    m.hits.push(lr, action);
+    if is_active(m, action) {
+        c.pane_color(lr, 10.0, pal.hover);
+    }
+    c.text_colored(
+        &lt,
+        lr.left + 7.0,
+        lr.top + 10.0,
+        if cm.liked {
+            pal.accent.rgb
+        } else {
+            pal.muted.rgb
+        },
+        0.94,
+    );
+    Ok(card_h)
+}
+
+fn draw_row_value(
+    c: &mut Canvas,
+    m: &mut Model,
+    pal: Palette,
+    r: Rect,
+    label: &str,
+    value: &str,
+    action: Action,
+) -> Result<()> {
+    c.label_color(label, r.left + 16.0, r.top + 24.0, 14.0, 500, pal.text)?;
+    let vl = format!("{value}  ⌄");
+    let vt = c.layout_weight(&vl, 13.5, 600, 220.0)?;
+    let bw = (vt.width + 18.0).max(76.0);
+    let btn = rect(r.right - 12.0 - bw, r.top + 9.0, bw, 30.0);
+    m.hits.push(btn, action);
+    if is_active(m, action) {
+        c.pane_color(btn, CORNER_SM, pal.hover);
+    }
+    c.text_colored(
+        &vt,
+        btn.right - vt.width - 8.0,
+        btn.top + 15.0,
+        pal.accent.rgb,
+        1.0,
+    );
     Ok(())
 }
 

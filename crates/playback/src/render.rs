@@ -14,6 +14,10 @@ pub struct Renderer {
     rate: u32,
     processor: Processor,
     settings: Option<Settings>,
+    gain: f32,
+    speed: f64,
+    fade_in_total: u64,
+    fade_in_done: u64,
     table: Vec<[f32; TAPS]>,
     input: Vec<f32>,
     packet: Vec<f32>,
@@ -39,6 +43,10 @@ impl Renderer {
             rate: output_rate,
             processor: Processor::new(rate),
             settings: None,
+            gain: 1.0,
+            speed: 1.0,
+            fade_in_total: 0,
+            fade_in_done: 0,
             table,
             input: vec![0.; 2 * (HALF - 1)],
             packet: vec![],
@@ -55,6 +63,33 @@ impl Renderer {
     }
     pub fn effects(&mut self, settings: Option<Settings>) {
         self.settings = settings;
+    }
+    /// Set ReplayGain linear scaling factor (peak-safe normalized) matching Cloudy's loudness balancer.
+    pub fn set_replay_gain(&mut self, gain_db: f64, peak: f64, enabled: bool) {
+        self.gain = if enabled {
+            replay_gain_linear(gain_db, peak)
+        } else {
+            1.0
+        };
+    }
+    /// Set playback speed ratio in [0.5, 2.0].
+    pub fn set_speed(&mut self, speed: f64) {
+        let clamped = speed.clamp(0.5, 2.0);
+        if (self.speed - clamped).abs() < 1e-4 {
+            return;
+        }
+        self.speed = clamped;
+        let eff_in = (f64::from(self.track.rate) * self.speed).round() as u32;
+        if eff_in == self.rate {
+            self.table.clear();
+        } else {
+            self.table = kernels(eff_in, self.rate);
+        }
+    }
+    /// Configure a smooth linear fade-in over `frames` output frames to avoid clicks and smooth transitions.
+    pub fn set_fade_in(&mut self, frames: u64) {
+        self.fade_in_total = frames;
+        self.fade_in_done = 0;
     }
     pub fn seek(&mut self, position: Duration) -> Result<()> {
         let frame = (position.as_nanos() * self.track.rate as u128 + 500_000_000) / 1_000_000_000;
@@ -92,32 +127,61 @@ impl Renderer {
     }
     /// Returns frames written. A short block signals end of stream.
     pub fn render(&mut self, output: &mut [[f32; 2]]) -> Result<usize> {
-        let step = self.track.rate as u64;
+        let step = if (self.speed - 1.0).abs() < 1e-4 {
+            self.track.rate as u64
+        } else {
+            (self.track.rate as f64 * self.speed).round().max(1.0) as u64
+        };
         let denom = self.rate as u64;
         for (n, frame) in output.iter_mut().enumerate() {
             if !self.fill()? {
                 return Ok(n);
             }
-            if self.table.is_empty() {
-                *frame = [self.input[2 * self.index], self.input[2 * self.index + 1]];
+            let mut sample = if self.table.is_empty() {
+                let s = [self.input[2 * self.index], self.input[2 * self.index + 1]];
                 self.index += 1;
-                continue;
+                s
+            } else {
+                let taps = &self.table[(self.phase * PHASES as u64 / denom) as usize];
+                let start = 2 * (self.index - (HALF - 1));
+                let data = &self.input[start..start + TAPS * 2];
+                let mut sum = [0.; 2];
+                for (pair, &k) in data.as_chunks::<2>().0.iter().zip(taps) {
+                    sum[0] += pair[0] * k;
+                    sum[1] += pair[1] * k;
+                }
+                self.phase += step;
+                self.index += (self.phase / denom) as usize;
+                self.phase %= denom;
+                sum
+            };
+            let mut amp = self.gain;
+            if self.fade_in_done < self.fade_in_total {
+                let env = (self.fade_in_done as f32 / self.fade_in_total as f32).clamp(0.0, 1.0);
+                amp *= env;
+                self.fade_in_done += 1;
             }
-            let taps = &self.table[(self.phase * PHASES as u64 / denom) as usize];
-            let start = 2 * (self.index - (HALF - 1));
-            let data = &self.input[start..start + TAPS * 2];
-            let mut sum = [0.; 2];
-            for (pair, &k) in data.as_chunks::<2>().0.iter().zip(taps) {
-                sum[0] += pair[0] * k;
-                sum[1] += pair[1] * k;
+            if (amp - 1.0).abs() > 1e-5 {
+                sample[0] = (sample[0] * amp).clamp(-1.0, 1.0);
+                sample[1] = (sample[1] * amp).clamp(-1.0, 1.0);
             }
-            *frame = sum;
-            self.phase += step;
-            self.index += (self.phase / denom) as usize;
-            self.phase %= denom;
+            *frame = sample;
         }
         Ok(output.len())
     }
+}
+
+/// Convert ReplayGain dB + peak into a clipping-safe linear multiplier.
+pub fn replay_gain_linear(gain_db: f64, peak: f64) -> f32 {
+    if !gain_db.is_finite() {
+        return 1.0;
+    }
+    let clamped_db = gain_db.clamp(-18.0, 12.0);
+    let mut lin = 10.0f64.powf(clamped_db / 20.0);
+    if peak.is_finite() && peak > 0.01 && lin * peak > 0.99 {
+        lin = 0.99 / peak;
+    }
+    lin.clamp(0.1, 3.0) as f32
 }
 
 // Blackman-windowed sinc. Normalize each phase for unity DC gain.
@@ -170,6 +234,35 @@ mod tests {
             assert_eq!(r.render(&mut buf)?, buf.len());
             assert!(buf == first.unwrap());
         }
+        Ok(())
+    }
+
+    // ReplayGain scales within peak limits, speed changes output length, and fade-in starts silent.
+    #[test]
+    fn replay_gain_speed_and_fade_in() -> Result<()> {
+        assert!((replay_gain_linear(-6.0, 0.5) - 0.501187).abs() < 0.005);
+        assert!(replay_gain_linear(12.0, 0.9) <= 0.99 / 0.9 + 1e-4);
+
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/player/testdata/seek.flac");
+        let mut r = Renderer::open(&path, 48000)?;
+        r.set_speed(2.0);
+        r.set_fade_in(64);
+        let mut buf = [[0.; 2]; 256];
+        let mut total = 0usize;
+        let mut first_sample = None;
+        loop {
+            let n = r.render(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            if first_sample.is_none() {
+                first_sample = Some(buf[0]);
+            }
+            total += n;
+        }
+        assert_eq!(first_sample.unwrap(), [0.0, 0.0]);
+        assert!(total > 110_000 && total < 130_000);
         Ok(())
     }
 }

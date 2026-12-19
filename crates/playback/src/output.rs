@@ -121,6 +121,34 @@ impl Output {
         written
     }
 
+    pub fn list_devices() -> Vec<String> {
+        let host = cpal::default_host();
+        let Ok(devices) = host.output_devices() else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = devices.filter_map(|d| d.name().ok()).collect();
+        names.dedup();
+        names
+    }
+
+    pub(crate) fn named_device(
+        preferred: Option<&str>,
+    ) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
+        let host = cpal::default_host();
+        if let Some(target) = preferred.map(str::trim).filter(|s| !s.is_empty())
+            && let Ok(devices) = host.output_devices()
+        {
+            for dev in devices {
+                if dev.name().ok().as_deref() == Some(target)
+                    && let Ok(cfg) = dev.default_output_config()
+                {
+                    return Ok((dev, cfg));
+                }
+            }
+        }
+        Self::default_device()
+    }
+
     pub(crate) fn default_device() -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
         let device = cpal::default_host()
             .default_output_device()

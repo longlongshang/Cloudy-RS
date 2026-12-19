@@ -22,6 +22,9 @@ pub struct SavedTrack {
     pub cover_url: String,
     pub duration_ms: u64,
     pub quality_label: String,
+    pub artist_id: i64,
+    pub album_id: i64,
+    pub program_id: i64,
 }
 
 impl SavedTrack {
@@ -30,6 +33,16 @@ impl SavedTrack {
             return self.id == other.id;
         }
         self.local_path.is_some() && self.local_path == other.local_path
+    }
+
+    pub fn thread_id(&self) -> Option<String> {
+        if self.program_id > 0 {
+            Some(format!("A_DJ_1_{}", self.program_id))
+        } else if self.id > 0 {
+            Some(format!("R_SO_4_{}", self.id))
+        } else {
+            None
+        }
     }
 }
 

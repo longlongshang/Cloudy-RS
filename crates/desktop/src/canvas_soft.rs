@@ -949,7 +949,7 @@ impl Canvas {
         h: i32,
         draw: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
-        if !(320..=7680).contains(&w) || !(240..=4320).contains(&h) {
+        if !(320..=7680).contains(&w) || !(80..=4320).contains(&h) {
             return Err("invalid capture dimensions".into());
         }
         self.paint_frame(w as u32, h as u32, 1.0, draw)?;

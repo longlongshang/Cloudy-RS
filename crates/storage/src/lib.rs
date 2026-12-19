@@ -1,6 +1,7 @@
 //! Persistent settings, session/queue restore, play history, and local music
 //! library indexing for Cloudy-RS. All files stay inside Cloudy-RS's own data
 //! directory so the original Go Cloudy profile is never touched.
+pub mod download;
 pub mod local;
 pub mod session;
 pub mod settings;
@@ -104,6 +105,14 @@ impl AppDirs {
 
     pub fn local_index_path(&self) -> PathBuf {
         self.data.join("local-library.json")
+    }
+
+    pub fn downloads_path(&self) -> PathBuf {
+        self.data.join("downloads.json")
+    }
+
+    pub fn default_download_dir(&self) -> PathBuf {
+        self.data.join("downloads")
     }
 
     pub fn device_id_path(&self) -> PathBuf {

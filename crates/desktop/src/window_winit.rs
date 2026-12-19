@@ -98,6 +98,7 @@ pub fn run() -> Result<()> {
         modifiers: ModifiersState::empty(),
         last_tick: Instant::now(),
         last_lyrics_locked: false,
+        saved_normal_size: None,
     };
     event_loop.run_app(&mut app)?;
     Ok(())
@@ -117,6 +118,7 @@ struct LinuxApp {
     modifiers: ModifiersState,
     last_tick: Instant,
     last_lyrics_locked: bool,
+    saved_normal_size: Option<(f64, f64)>,
 }
 
 impl LinuxApp {
@@ -162,6 +164,12 @@ impl LinuxApp {
                 self.model.add_local_folder(dir);
             }
         }
+        if self.model.request_choose_download_dir {
+            self.model.request_choose_download_dir = false;
+            if let Some(dir) = pick_folder_linux() {
+                self.model.set_download_dir(dir);
+            }
+        }
         if self.model.request_open_files {
             self.model.request_open_files = false;
             let picked = pick_files_linux();
@@ -178,6 +186,33 @@ impl LinuxApp {
                         .fullscreen
                         .then_some(Fullscreen::Borderless(None)),
                 );
+            }
+        }
+        if self.model.request_toggle_mini {
+            self.model.request_toggle_mini = false;
+            if let Some(win) = &self.main_win {
+                if self.model.mini_mode {
+                    if self.model.fullscreen {
+                        self.model.fullscreen = false;
+                        win.set_fullscreen(None);
+                    }
+                    let sf = win.scale_factor().max(1.0);
+                    let cur = win.inner_size();
+                    self.saved_normal_size =
+                        Some((f64::from(cur.width) / sf, f64::from(cur.height) / sf));
+                    win.set_min_inner_size(Some(LogicalSize::new(320.0, 100.0)));
+                    win.set_window_level(WindowLevel::AlwaysOnTop);
+                    let _ = win.request_inner_size(LogicalSize::new(360.0, 112.0));
+                } else {
+                    let (rw, rh) = self.saved_normal_size.take().unwrap_or((
+                        f64::from(self.initial_size.0),
+                        f64::from(self.initial_size.1),
+                    ));
+                    win.set_window_level(WindowLevel::Normal);
+                    win.set_min_inner_size(Some(LogicalSize::new(860.0, 560.0)));
+                    let _ = win.request_inner_size(LogicalSize::new(rw.max(860.0), rh.max(560.0)));
+                }
+                win.request_redraw();
             }
         }
         if self.model.request_quit {

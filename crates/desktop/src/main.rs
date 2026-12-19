@@ -6,11 +6,13 @@ mod canvas;
 mod cli;
 #[cfg(all(windows, not(feature = "soft-renderer")))]
 mod desktop_lyrics;
+mod discord;
 mod model;
 mod theme;
 mod view;
 mod view_modals;
 mod view_nowplaying;
+mod view_pages;
 
 #[cfg(all(windows, not(feature = "soft-renderer")))]
 mod window;

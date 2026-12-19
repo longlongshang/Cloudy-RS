@@ -25,6 +25,37 @@ impl Appearance {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum BackdropStyle {
+    #[default]
+    Silk,
+    Smoke,
+    Ripple,
+    Pixel,
+    Static,
+}
+
+impl BackdropStyle {
+    pub const ALL: [Self; 5] = [
+        Self::Silk,
+        Self::Smoke,
+        Self::Ripple,
+        Self::Pixel,
+        Self::Static,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Silk => "丝绸",
+            Self::Smoke => "烟雾",
+            Self::Ripple => "波纹",
+            Self::Pixel => "隐现",
+            Self::Static => "静态",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum MotionLevel {
     #[default]
     Full,
@@ -347,7 +378,15 @@ pub struct AppSettings {
     pub accent_rgb: u32,
     pub accent_cover: bool,
     pub motion: MotionLevel,
+    pub backdrop: BackdropStyle,
+    pub power_saver: bool,
     pub quality: AudioQuality,
+    pub normalize_loudness: bool,
+    pub playback_speed: f32,
+    pub fade_ms: u32,
+    pub audio_device: String,
+    pub download_dir: Option<PathBuf>,
+    pub discord_rpc: bool,
     pub lyric_blur: bool,
     pub lyric_blur_level: f32,
     pub lyric_trans: bool,
@@ -370,7 +409,15 @@ impl Default for AppSettings {
             accent_rgb: 0xfa586a,
             accent_cover: false,
             motion: MotionLevel::Full,
+            backdrop: BackdropStyle::Silk,
+            power_saver: false,
             quality: AudioQuality::Lossless,
+            normalize_loudness: true,
+            playback_speed: 1.0,
+            fade_ms: 400,
+            audio_device: String::new(),
+            download_dir: None,
+            discord_rpc: false,
             lyric_blur: true,
             lyric_blur_level: 0.5,
             lyric_trans: true,

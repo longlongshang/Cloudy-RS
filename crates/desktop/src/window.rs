@@ -41,6 +41,7 @@ const CMD_PREV: usize = 1003;
 const CMD_NEXT: usize = 1004;
 const CMD_DESKTOP_LYRICS: usize = 1005;
 const CMD_LOCK_LYRICS: usize = 1006;
+const CMD_MINI: usize = 1008;
 const CMD_QUIT: usize = 1007;
 
 const HK_PLAY: i32 = 1;
@@ -53,6 +54,7 @@ struct Window {
     desktop_lyrics: DesktopLyrics,
     tick: Instant,
     saved_placement: Option<(WINDOW_STYLE, RECT)>,
+    saved_mini_rect: Option<RECT>,
     tray_added: bool,
 }
 
@@ -229,6 +231,7 @@ fn start() -> Result<()> {
             desktop_lyrics: DesktopLyrics::new(),
             tick: Instant::now(),
             saved_placement: None,
+            saved_mini_rect: None,
             tray_added: false,
         });
     });
@@ -354,7 +357,7 @@ fn remove_tray_icon(hwnd: HWND) {
     }
 }
 
-fn show_tray_menu(hwnd: HWND, desktop_on: bool, desktop_locked: bool) {
+fn show_tray_menu(hwnd: HWND, desktop_on: bool, desktop_locked: bool, mini_on: bool) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW, w!("显示主窗口"));
@@ -363,6 +366,12 @@ fn show_tray_menu(hwnd: HWND, desktop_on: bool, desktop_locked: bool) {
         let _ = AppendMenuW(menu, MF_STRING, CMD_PREV, w!("上一首"));
         let _ = AppendMenuW(menu, MF_STRING, CMD_NEXT, w!("下一首"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING | if mini_on { MF_CHECKED } else { MF_UNCHECKED },
+            CMD_MINI,
+            w!("迷你播放器"),
+        );
         let _ = AppendMenuW(
             menu,
             MF_STRING | if desktop_on { MF_CHECKED } else { MF_UNCHECKED },
@@ -410,8 +419,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         return LRESULT(0);
     }
     if msg == WM_GETMINMAXINFO && l.0 != 0 {
+        let is_mini = WINDOW.with(|cell| {
+            cell.try_borrow()
+                .ok()
+                .and_then(|slot| slot.as_ref().map(|w| w.model.mini_mode))
+                .unwrap_or(false)
+        });
         unsafe {
-            (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 860, y: 560 };
+            (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = if is_mini {
+                POINT { x: 320, y: 100 }
+            } else {
+                POINT { x: 860, y: 560 }
+            };
         }
         return LRESULT(0);
     }
@@ -483,11 +502,65 @@ impl Window {
         }
     }
 
+    fn sync_mini_window(&mut self, hwnd: HWND) {
+        unsafe {
+            if self.model.mini_mode {
+                if self.model.fullscreen {
+                    self.toggle_fullscreen(hwnd);
+                }
+                let mut cur = RECT::default();
+                if GetWindowRect(hwnd, &mut cur).is_ok() {
+                    self.saved_mini_rect = Some(cur);
+                }
+                let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+                let mut r = RECT {
+                    left: 0,
+                    top: 0,
+                    right: (360.0 * dpi).round() as i32,
+                    bottom: (112.0 * dpi).round() as i32,
+                };
+                let style = WINDOW_STYLE(GetWindowLongW(hwnd, GWL_STYLE) as u32);
+                let _ = AdjustWindowRectEx(&mut r, style, false, WINDOW_EX_STYLE(0));
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    cur.left,
+                    cur.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOMOVE | SWP_SHOWWINDOW,
+                );
+            } else {
+                let rect = self.saved_mini_rect.take().unwrap_or(RECT {
+                    left: 120,
+                    top: 120,
+                    right: 1280,
+                    bottom: 860,
+                });
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_NOTOPMOST,
+                    rect.left,
+                    rect.top,
+                    (rect.right - rect.left).max(860),
+                    (rect.bottom - rect.top).max(560),
+                    SWP_SHOWWINDOW,
+                );
+            }
+        }
+    }
+
     fn process_pending_requests(&mut self, hwnd: HWND) {
         if self.model.request_add_folder {
             self.model.request_add_folder = false;
             if let Some(dir) = pick_folder(hwnd) {
                 self.model.add_local_folder(dir);
+            }
+        }
+        if self.model.request_choose_download_dir {
+            self.model.request_choose_download_dir = false;
+            if let Some(dir) = pick_folder(hwnd) {
+                self.model.set_download_dir(dir);
             }
         }
         if self.model.request_open_files {
@@ -500,6 +573,10 @@ impl Window {
         if self.model.request_toggle_fullscreen {
             self.model.request_toggle_fullscreen = false;
             self.toggle_fullscreen(hwnd);
+        }
+        if self.model.request_toggle_mini {
+            self.model.request_toggle_mini = false;
+            self.sync_mini_window(hwnd);
         }
         if self.model.request_quit {
             self.model.request_quit = false;
@@ -533,6 +610,7 @@ impl Window {
                         hwnd,
                         self.model.settings.desktop_lyrics,
                         self.model.settings.desktop_lyrics_locked,
+                        self.model.mini_mode,
                     );
                 }
                 return Ok(true);
@@ -547,6 +625,10 @@ impl Window {
                     CMD_PLAY => self.model.activate(Action::Play),
                     CMD_PREV => self.model.activate(Action::Previous),
                     CMD_NEXT => self.model.activate(Action::Next),
+                    CMD_MINI => {
+                        self.model.activate(Action::ToggleMiniMode);
+                        self.process_pending_requests(hwnd);
+                    }
                     CMD_DESKTOP_LYRICS => self.model.activate(Action::ToggleDesktopLyrics),
                     CMD_LOCK_LYRICS => self.model.activate(Action::ToggleDesktopLyricsLock),
                     CMD_QUIT => unsafe {

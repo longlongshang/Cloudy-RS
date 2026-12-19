@@ -41,14 +41,14 @@ Linux 上也可无界面（无需 `$DISPLAY` / `$WAYLAND_DISPLAY`）执行离屏
 
 **已实现的纯 Rust 模块与功能：**
 
-- **网络与账号 (`crates/netease`)**：纯 Rust EAPI AES-128-ECB 加密、网易云扫码登录（二维码渲染与状态轮询）、发现推荐歌单与排行榜、每日推荐、单曲/歌单/专辑搜索、歌单与专辑详情、在线音质选择与流地址解析、LRC/YRC/翻译/音译歌词拉取、本地磁盘音频与封面缓存。
-- **配置与本地曲库 (`crates/storage`)**：独立 `Cloudy-RS` 隔离数据目录（Windows `%APPDATA%\Cloudy-RS` / Linux XDG `~/.config/cloudy-rs`）、原子 JSON 写入、设置持久化、播放队列与历史记录恢复、多文件夹本地音乐递归扫描与增量标签索引。
-- **音频引擎 (`crates/playback` + `cloudy_core`)**：Symphonia 无损解码（MP3/FLAC/M4A/AAC/ALAC/WAV/AIFF/OGG）、精确跳转、重采样、9 种预设与 10 段均衡器/混响/8D/360° 空间音效实时切换、48 段双声道实时 FFT 频谱与响度分析。
-- **原生跨平台界面与系统集成 (`crates/desktop`)**：Windows 使用 Direct2D + DirectWrite，Linux 使用纯 Rust `winit` + `softbuffer` + `tiny-skia` + `cosmic-text`（含三遍可分离高斯景深模糊与系统/内嵌中文字体自动回退）；共同提供浅色/深色/跟随系统主题、主题色与封面取色、侧栏多页壳与悬浮播放栏、正在播放页（封面动态背景、Apple Music 交错弹簧歌词、景深模糊、焦点缩放、逐字高亮与柔光、律动/分析/队列页签）、设置与音效弹窗、文件/文件夹拖放、快捷键与可锁定穿透的桌面悬浮歌词窗口（Windows 另含系统托盘与全局媒体热键；Linux 文件/目录对话框支持 `zenity`/`kdialog`，剪贴板支持 `wl-paste`/`xclip`/`xsel`）。
+- **网络与账号 (`crates/netease`)**：纯 Rust EAPI AES-128-ECB 加密、网易云扫码登录（二维码渲染与状态轮询）、发现推荐歌单与排行榜、每日推荐、私人 FM（默认/熟悉/探索模式与不喜欢移出）、红心喜欢与听歌打卡（scrobble）、歌手详情（热门单曲与专辑）、单曲/歌手/歌单/专辑/播客五类搜索、歌单与专辑详情、播客电台与节目列表、音乐云盘列表与删除、歌曲/节目热门与最新评论及点赞、在线音质选择与流地址解析、LRC/YRC/翻译/音译歌词拉取、本地磁盘音频与封面缓存、带进度回调的离线歌曲+封面+歌词批量下载。
+- **配置与本地曲库 (`crates/storage`)**：独立 `Cloudy-RS` 隔离数据目录（Windows `%APPDATA%\Cloudy-RS` / Linux XDG `~/.config/cloudy-rs`）、原子 JSON 写入、设置持久化、持久化离线下载队列（断点恢复与失败重试）、播放队列与历史记录恢复、多文件夹本地音乐递归扫描与增量标签索引。
+- **音频引擎 (`crates/playback` + `cloudy_core`)**：Symphonia 无损解码（MP3/FLAC/M4A/AAC/ALAC/WAV/AIFF/OGG）、精确跳转、重采样、音频输出设备枚举与实时热切换、ReplayGain 响度均衡（防削波）、0.5×–2.0× 播放倍速、切歌平滑淡入、9 种预设与 10 段均衡器/混响/8D/360° 空间音效实时切换、48 段双声道实时 FFT 频谱与响度分析。
+- **原生跨平台界面与系统集成 (`crates/desktop`)**：Windows 使用 Direct2D + DirectWrite，Linux 使用纯 Rust `winit` + `softbuffer` + `tiny-skia` + `cosmic-text`（含三遍可分离高斯景深模糊与系统/内嵌中文字体自动回退）；共同提供浅色/深色/跟随系统主题、主题色与封面取色、发现页 4 卡交互日历卡组、私人 FM / 歌手 / 播客 / 云盘 / 下载管理 / 本地 / 最近多页壳、悬浮播放栏、正在播放页（5 种动态背景：丝绸/烟雾/波纹/隐现/静态 + 省电模式、Apple Music 交错弹簧歌词、景深模糊、焦点缩放、逐字高亮与柔光、律动/分析/队列页签）、右侧评论抽屉与播放队列抽屉、可置顶 360×112 迷你播放器模式、跨平台纯 Rust Discord Rich Presence（Windows Named Pipe / Linux Unix Socket）、设置与音效弹窗、文件/文件夹拖放、快捷键与可锁定穿透的桌面悬浮歌词窗口（Windows 另含系统托盘与全局媒体热键；Linux 文件/目录对话框支持 `zenity`/`kdialog`，剪贴板支持 `wl-paste`/`xclip`/`xsel`）。
 
 快捷键：空格暂停/继续，左右键切歌，上下键调音量，M 静音，F11 全屏，Esc 关闭弹窗或返回。
 
-尚未迁入纯 Rust 独立版的高级功能（私信、评论抽屉、播客与本地 Qwen3-ASR 字幕、听歌识曲、云盘上传、下载器、液态玻璃着色器、MCP 自动化与自动更新）仍由下面的兼容版提供。打包时请区分 `cloudy-desktop` 和 `Cloudy-RS.exe`。
+尚未迁入纯 Rust 独立版的少量扩展功能（智能转场 AutoMix、本地 Qwen3-ASR 播客字幕、听歌识曲、云盘音频上传、SMTC/MPRIS 系统媒体中心、液态玻璃 WGSL 着色器、MCP 自动化与自动更新）仍由下面的兼容版提供。打包时请区分 `cloudy-desktop` 和 `Cloudy-RS.exe`。
 
 ## 兼容版构建和启动
 

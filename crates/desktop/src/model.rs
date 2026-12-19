@@ -1,21 +1,25 @@
 //! Main-thread application state, unified local/online playback queue,
-//! Apple Music staggered lyric physics, and background worker dispatch.
+//! Apple Music staggered lyric physics, persistent download manager,
+//! Discord Rich Presence, and background worker dispatch.
 use crate::{
     art::{self, CoverPalette, SIDE, THUMB_SIDE},
     canvas::{Rect, contains},
+    discord::{DiscordRpc, Presence, now_epoch_ms},
     theme::Palette,
 };
 use cloudy_core::lyrics::Timeline;
 use cloudy_netease::{
-    AlbumProfile, NeteaseClient, Playlist, Profile, QrStatus, SearchResult, SearchType, Track,
-    cache::{fetch_cached_cover, resolve_and_cache_audio},
+    AlbumProfile, ArtistProfile, CloudDrive, CommentsPage, NeteaseClient, Playlist, Podcast,
+    Profile, Program, QrStatus, SearchResult, SearchType, Track,
+    cache::{download_track_with_assets, fetch_cached_cover, resolve_and_cache_audio},
 };
 use cloudy_playback::{AnalysisSnapshot, Metadata, Player, Result, State, queue::Mode};
 use cloudy_storage::{
     AppDirs,
+    download::{DownloadQueue, DownloadStatus},
     local::LocalLibrary,
     session::{PlayHistory, SavedTrack, SessionState},
-    settings::{AppSettings, Appearance, AudioQuality, MotionLevel},
+    settings::{AppSettings, Appearance, AudioQuality, BackdropStyle, MotionLevel},
 };
 use std::{
     collections::{HashMap, HashSet, hash_map::DefaultHasher},
@@ -31,11 +35,17 @@ use std::{
 pub enum Page {
     Discovery,
     Daily,
+    PersonalFm,
     Search,
+    Podcast,
+    PodcastDetail(i64),
+    Cloud,
+    Downloads,
     Local,
     Recent,
     Playlist(i64),
     Album(i64),
+    Artist(i64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,13 +71,16 @@ pub enum Modal {
     Effects,
     Login,
     QueueDrawer,
+    Comments,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchTab {
     Songs,
+    Artists,
     Playlists,
     Albums,
+    Podcasts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,12 +100,15 @@ pub enum Action {
     // Navigation
     Nav(Page),
     Back,
+    SetDeck(usize),
     OpenNowPlaying,
     CloseNowPlaying,
     SetNpTab(NpTab),
     ToggleFullscreen,
+    ToggleMiniMode,
     // Modals
     OpenModal(Modal),
+    OpenComments,
     CloseModal,
     // Playback
     Previous,
@@ -101,6 +117,10 @@ pub enum Action {
     Mode,
     Mute,
     Slider(SliderKind),
+    // Social & Download
+    ToggleLikeCurrent,
+    DownloadCurrent,
+    LikeComment(i64, bool),
     // Lyrics
     Lyric(usize),
     ToggleTrans,
@@ -108,7 +128,7 @@ pub enum Action {
     ToggleLyricBlur,
     ToggleDesktopLyrics,
     ToggleDesktopLyricsLock,
-    // Content clicks
+    // Queue & Local & Recent
     PlayQueueIndex(usize),
     RemoveQueueIndex(usize),
     ClearQueue,
@@ -119,22 +139,52 @@ pub enum Action {
     PlayRecentIndex(usize),
     PlayAllRecent,
     ClearRecent,
+    // Daily, Playlist, Album, Artist
     PlayDailyIndex(usize),
     PlayAllDaily,
     OpenPlaylist(i64),
     OpenAlbum(i64),
+    OpenArtist(i64),
     PlayDetailIndex(usize),
     PlayAllDetail,
+    // Search
     FocusSearch,
     SubmitSearch,
     SetSearchTab(SearchTab),
     PlaySearchSong(usize),
+    // Personal FM
+    SetFmMode(u8),
+    FmPlay,
+    FmNext,
+    FmTrash,
+    // Cloud Drive
+    RefreshCloud,
+    PlayCloudIndex(usize),
+    PlayAllCloud,
+    DeleteCloudTrack(i64),
+    // Podcasts
+    OpenPodcast(i64),
+    PlayPodcastEpisode(usize),
+    PlayAllPodcast,
+    // Downloads
+    RetryFailedDownloads,
+    ClearDoneDownloads,
+    RemoveDownload(usize),
+    PlayDownload(usize),
+    ChooseDownloadDir,
     // Settings
     SetAppearance(Appearance),
     SetMotion(MotionLevel),
+    SetBackdrop(BackdropStyle),
+    TogglePowerSaver,
     SetAccent(u32),
     ToggleAccentCover,
     SetQuality(AudioQuality),
+    ToggleNormalizeLoudness,
+    CycleSpeed,
+    CycleFade,
+    CycleAudioDevice,
+    ToggleDiscordRpc,
     ToggleLyricGlow,
     ToggleCloseToTray,
     RemoveLocalFolder(usize),
@@ -144,11 +194,11 @@ pub enum Action {
     ToggleEffects,
     ApplyPreset(usize),
     SetRoom(usize),
-    SetSpatial(u8), // 0 off, 1 8d, 2 360
+    SetSpatial(u8),
     // Login
     RefreshQr,
     Logout,
-    // Consume clicks inside modal box without dismissing
+    // Modal hit guards
     ModalBackdrop,
     ModalBody,
 }
@@ -193,6 +243,8 @@ pub enum WorkerMsg {
         gen_id: u64,
         audio_path: PathBuf,
         quality_label: String,
+        gain_db: f64,
+        peak: f64,
         timeline: Timeline,
         cover_pixels: Vec<u8>,
         palette: CoverPalette,
@@ -225,10 +277,54 @@ pub enum WorkerMsg {
         album: Option<AlbumProfile>,
         error: Option<String>,
     },
+    ArtistLoaded {
+        gen_id: u64,
+        artist: Option<ArtistProfile>,
+        error: Option<String>,
+    },
+    FmLoaded {
+        tracks: Vec<Track>,
+        auto_play: bool,
+        error: Option<String>,
+    },
+    CloudLoaded {
+        drive: Option<CloudDrive>,
+        error: Option<String>,
+    },
+    CloudDeleted {
+        track_id: i64,
+        ok: bool,
+    },
+    PodcastsLoaded {
+        rec: Vec<Podcast>,
+        hot: Vec<Podcast>,
+        error: Option<String>,
+    },
+    PodcastDetailLoaded {
+        gen_id: u64,
+        podcast: Option<Podcast>,
+        programs: Vec<Program>,
+        error: Option<String>,
+    },
+    CommentsLoaded {
+        thread_id: String,
+        page: Option<CommentsPage>,
+        error: Option<String>,
+    },
+    DownloadProgress {
+        job_id: u64,
+        done: u64,
+        total: u64,
+    },
+    DownloadFinished {
+        job_id: u64,
+        result: std::result::Result<(PathBuf, String), String>,
+    },
     AccountLoaded {
         profile: Option<Profile>,
         made: Vec<Playlist>,
         saved: Vec<Playlist>,
+        liked: Vec<i64>,
     },
     QrReady {
         key: String,
@@ -284,6 +380,7 @@ pub struct Model {
     pub settings: AppSettings,
     pub history: PlayHistory,
     pub local_lib: LocalLibrary,
+    pub downloads: DownloadQueue,
     pub netease: NeteaseClient,
     pub player: Player,
     pub offline: bool,
@@ -303,6 +400,7 @@ pub struct Model {
     pub cover_key: u64,
     pub quality_badge: String,
     pub analysis: AnalysisSnapshot,
+    current_gain: (f64, f64),
 
     // Apple Music staggered lyric physics
     pub focus: f32,
@@ -317,17 +415,21 @@ pub struct Model {
     // Navigation & multi-page UI
     pub page: Page,
     pub prev_page: Page,
+    pub deck_index: usize,
     pub now_playing: bool,
     pub np_progress: f32,
     pub np_tab: NpTab,
     pub fullscreen: bool,
+    pub mini_mode: bool,
     pub modal: Modal,
     pub scroll_y: f32,
+    pub modal_scroll_y: f32,
 
     // Online data
     pub profile: Option<Profile>,
     pub user_made: Vec<Playlist>,
     pub user_saved: Vec<Playlist>,
+    pub liked_ids: HashSet<i64>,
     pub discovery_playlists: Vec<Playlist>,
     pub discovery_charts: Vec<Playlist>,
     pub discovery_loading: bool,
@@ -342,8 +444,27 @@ pub struct Model {
     search_gen: u64,
     pub active_playlist: Option<Playlist>,
     pub active_album: Option<AlbumProfile>,
+    pub active_artist: Option<ArtistProfile>,
+    pub active_podcast: Option<(Podcast, Vec<Program>)>,
     pub detail_loading: bool,
     detail_gen: u64,
+
+    // FM, Cloud, Podcasts, Comments
+    pub fm_tracks: Vec<Track>,
+    pub fm_mode: &'static str,
+    pub fm_loading: bool,
+    pub cloud_drive: Option<CloudDrive>,
+    pub cloud_loading: bool,
+    pub podcasts_rec: Vec<Podcast>,
+    pub podcasts_hot: Vec<Podcast>,
+    pub podcasts_loading: bool,
+    pub comments: Option<CommentsPage>,
+    pub comments_loading: bool,
+    pub comments_thread: String,
+
+    // Audio devices & Discord RPC
+    pub audio_devices: Vec<String>,
+    discord: DiscordRpc,
 
     // QR Login
     pub qr_key: Option<String>,
@@ -365,7 +486,9 @@ pub struct Model {
     pub toast: Option<(String, Instant)>,
     pub request_add_folder: bool,
     pub request_open_files: bool,
+    pub request_choose_download_dir: bool,
     pub request_toggle_fullscreen: bool,
+    pub request_toggle_mini: bool,
     pub request_quit: bool,
 
     // Background worker channel
@@ -390,6 +513,7 @@ impl Model {
         }
         let history = PlayHistory::load(&dirs);
         let local_lib = LocalLibrary::load(&dirs);
+        let downloads = DownloadQueue::load(&dirs);
         let netease = NeteaseClient::new(dirs.clone());
         let session = SessionState::load(&dirs);
 
@@ -401,6 +525,14 @@ impl Model {
         player.set_volume(volume);
         let dsp = settings.effects.to_dsp();
         player.set_effects(settings.effects.enabled.then_some(dsp));
+        player.set_speed(settings.playback_speed);
+        player.set_fade_ms(settings.fade_ms);
+
+        let audio_devices = if offline {
+            Vec::new()
+        } else {
+            Player::list_devices()
+        };
 
         let (tx, rx) = mpsc::channel();
         let mut m = Self {
@@ -408,6 +540,7 @@ impl Model {
             settings,
             history,
             local_lib,
+            downloads,
             netease,
             player,
             offline,
@@ -423,6 +556,7 @@ impl Model {
             cover_key: 0,
             quality_badge: String::new(),
             analysis: AnalysisSnapshot::default(),
+            current_gain: (0.0, 0.0),
             focus: 0.0,
             target: 0.0,
             velocity: 0.0,
@@ -433,15 +567,19 @@ impl Model {
             backdrop_phase: 0.0,
             page: Page::Discovery,
             prev_page: Page::Discovery,
+            deck_index: 0,
             now_playing: false,
             np_progress: 0.0,
             np_tab: NpTab::Lyrics,
             fullscreen: false,
+            mini_mode: false,
             modal: Modal::None,
             scroll_y: 0.0,
+            modal_scroll_y: 0.0,
             profile: None,
             user_made: Vec::new(),
             user_saved: Vec::new(),
+            liked_ids: HashSet::new(),
             discovery_playlists: Vec::new(),
             discovery_charts: Vec::new(),
             discovery_loading: false,
@@ -456,8 +594,23 @@ impl Model {
             search_gen: 0,
             active_playlist: None,
             active_album: None,
+            active_artist: None,
+            active_podcast: None,
             detail_loading: false,
             detail_gen: 0,
+            fm_tracks: Vec::new(),
+            fm_mode: "DEFAULT",
+            fm_loading: false,
+            cloud_drive: None,
+            cloud_loading: false,
+            podcasts_rec: Vec::new(),
+            podcasts_hot: Vec::new(),
+            podcasts_loading: false,
+            comments: None,
+            comments_loading: false,
+            comments_thread: String::new(),
+            audio_devices,
+            discord: DiscordRpc::new(),
             qr_key: None,
             qr_matrix: None,
             qr_status: "请使用网易云音乐 App 扫码登录".into(),
@@ -473,7 +626,9 @@ impl Model {
             toast: None,
             request_add_folder: false,
             request_open_files: false,
+            request_choose_download_dir: false,
             request_toggle_fullscreen: false,
+            request_toggle_mini: false,
             request_quit: false,
             tx,
             rx,
@@ -520,6 +675,7 @@ impl Model {
             if !m.settings.local_folders.is_empty() {
                 m.rescan_local();
             }
+            m.pump_downloads();
         }
         m
     }
@@ -534,11 +690,23 @@ impl Model {
     }
 
     pub fn motion_enabled(&self) -> bool {
-        self.settings.motion != MotionLevel::Off
+        self.settings.motion != MotionLevel::Off && !self.settings.power_saver
+    }
+
+    pub fn download_dir(&self) -> PathBuf {
+        self.settings
+            .download_dir
+            .clone()
+            .unwrap_or_else(|| self.dirs.default_download_dir())
     }
 
     pub fn current_track(&self) -> Option<&SavedTrack> {
         self.queue_tracks.get(self.queue_index)
+    }
+
+    pub fn is_current_liked(&self) -> bool {
+        self.current_track()
+            .is_some_and(|t| t.id > 0 && self.liked_ids.contains(&t.id))
     }
 
     pub fn say(&mut self, msg: impl Into<String>) {
@@ -617,6 +785,12 @@ impl Model {
         self.rescan_local();
     }
 
+    pub fn set_download_dir(&mut self, folder: PathBuf) {
+        self.settings.download_dir = Some(folder);
+        let _ = self.settings.save(&self.dirs);
+        self.say("下载目录已更新");
+    }
+
     pub fn rescan_local(&mut self) {
         let folders = self.settings.local_folders.clone();
         let dirs = self.dirs.clone();
@@ -627,6 +801,37 @@ impl Model {
             let _ = existing.save(&dirs);
             let _ = tx.send(WorkerMsg::LocalScanned(existing));
         });
+    }
+
+    fn switch_audio_device(&mut self, device: Option<&str>) {
+        if self.offline {
+            return;
+        }
+        let was_paused = self.player.is_paused();
+        let pos = self.player.position();
+        let cur_path = self.player.queue().current().cloned();
+        if let Ok(mut next_player) = Player::open_device(device) {
+            next_player.set_volume(self.volume);
+            let dsp = self.settings.effects.to_dsp();
+            next_player.set_effects(self.settings.effects.enabled.then_some(dsp));
+            next_player.set_speed(self.settings.playback_speed);
+            next_player.set_fade_ms(self.settings.fade_ms);
+            next_player.set_replay_gain(
+                self.current_gain.0,
+                self.current_gain.1,
+                self.settings.normalize_loudness,
+            );
+            if let Some(p) = cur_path {
+                next_player.play(vec![p], 0);
+                if !pos.is_zero() {
+                    next_player.seek(pos);
+                }
+                if was_paused {
+                    next_player.pause(true);
+                }
+            }
+            self.player = next_player;
+        }
     }
 
     fn load_current_track(&mut self) {
@@ -641,6 +846,7 @@ impl Model {
         self.cover_palette = CoverPalette::default();
         self.cover_key = 0;
         self.quality_badge = track.quality_label.clone();
+        self.current_gain = (0.0, 0.0);
         self.follow = true;
         self.settled = false;
         self.drag_progress = None;
@@ -658,6 +864,7 @@ impl Model {
 
         if let Some(path) = track.local_path.clone() {
             self.loading_online = false;
+            self.player.set_replay_gain(0.0, 0.0, false);
             self.player.play(vec![path.clone()], 0);
             if self.offline {
                 self.player.pause(true);
@@ -691,9 +898,8 @@ impl Model {
             let level = self.settings.quality.api_level().to_owned();
             let cover_url = track.cover_url.clone();
             let tx = self.tx.clone();
-            thread::spawn(move || {
-                let audio = resolve_and_cache_audio(&client, track.id, &level);
-                match audio {
+            thread::spawn(
+                move || match resolve_and_cache_audio(&client, track.id, &level) {
                     Ok((audio_path, info)) => {
                         let quality_label = info.quality_label().to_owned();
                         let timeline = match client.lyrics(track.id) {
@@ -717,6 +923,8 @@ impl Model {
                             gen_id,
                             audio_path,
                             quality_label,
+                            gain_db: info.gain,
+                            peak: info.peak,
                             timeline,
                             cover_pixels,
                             palette,
@@ -728,8 +936,8 @@ impl Model {
                             error: e.to_string(),
                         });
                     }
-                }
-            });
+                },
+            );
         }
     }
 
@@ -773,6 +981,45 @@ impl Model {
             volume: self.volume,
         };
         let _ = state.save(&self.dirs);
+    }
+
+    pub fn pump_downloads(&mut self) {
+        if self.offline || self.downloads.has_running() {
+            return;
+        }
+        let Some(job) = self.downloads.next_pending().cloned() else {
+            return;
+        };
+        let job_id = job.job_id;
+        self.downloads
+            .set_status(job_id, DownloadStatus::Running { done: 0, total: 0 });
+        let _ = self.downloads.save(&self.dirs);
+
+        let client = self.netease.clone();
+        let level = self.settings.quality.api_level().to_owned();
+        let dest = self.download_dir();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let mut last_emit = Instant::now();
+            let res =
+                download_track_with_assets(&client, &job.track, &level, &dest, |done, total| {
+                    if last_emit.elapsed() >= Duration::from_millis(120) {
+                        last_emit = Instant::now();
+                        let _ = tx.send(WorkerMsg::DownloadProgress {
+                            job_id,
+                            done,
+                            total,
+                        });
+                    }
+                });
+            let mapped = res
+                .map(|(p, info)| (p, info.quality_label().to_owned()))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(WorkerMsg::DownloadFinished {
+                job_id,
+                result: mapped,
+            });
+        });
     }
 
     pub fn request_thumb(&mut self, url: &str) -> Option<(u64, &[u8])> {
@@ -855,20 +1102,167 @@ impl Model {
         });
     }
 
+    pub fn fetch_fm(&mut self, auto_play: bool) {
+        if self.fm_loading {
+            return;
+        }
+        self.fm_loading = true;
+        let client = self.netease.clone();
+        let mode = self.fm_mode;
+        let tx = self.tx.clone();
+        thread::spawn(move || match client.personal_fm(mode) {
+            Ok(tracks) => {
+                let _ = tx.send(WorkerMsg::FmLoaded {
+                    tracks,
+                    auto_play,
+                    error: None,
+                });
+            }
+            Err(e) => {
+                let _ = tx.send(WorkerMsg::FmLoaded {
+                    tracks: vec![],
+                    auto_play: false,
+                    error: Some(e.to_string()),
+                });
+            }
+        });
+    }
+
+    pub fn fetch_cloud(&mut self) {
+        if self.cloud_loading {
+            return;
+        }
+        self.cloud_loading = true;
+        let client = self.netease.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || match client.cloud_songs() {
+            Ok(drive) => {
+                let _ = tx.send(WorkerMsg::CloudLoaded {
+                    drive: Some(drive),
+                    error: None,
+                });
+            }
+            Err(e) => {
+                let _ = tx.send(WorkerMsg::CloudLoaded {
+                    drive: None,
+                    error: Some(e.to_string()),
+                });
+            }
+        });
+    }
+
+    pub fn fetch_podcasts(&mut self) {
+        if self.podcasts_loading {
+            return;
+        }
+        self.podcasts_loading = true;
+        let client = self.netease.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let rec = client.recommended_podcasts().unwrap_or_default();
+            match client.hot_podcasts(12, 0) {
+                Ok(hot) => {
+                    let _ = tx.send(WorkerMsg::PodcastsLoaded {
+                        rec,
+                        hot,
+                        error: None,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(WorkerMsg::PodcastsLoaded {
+                        rec,
+                        hot: vec![],
+                        error: Some(e.to_string()),
+                    });
+                }
+            }
+        });
+    }
+
+    pub fn open_podcast(&mut self, id: i64) {
+        self.prev_page = self.page;
+        self.page = Page::PodcastDetail(id);
+        self.scroll_y = 0.0;
+        self.active_podcast = None;
+        self.detail_loading = true;
+        self.detail_gen += 1;
+        let gen_id = self.detail_gen;
+        let client = self.netease.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || match client.podcast_detail(id) {
+            Ok(pod) => {
+                let programs = client.podcast_programs(id, 50, 0).unwrap_or_default();
+                let _ = tx.send(WorkerMsg::PodcastDetailLoaded {
+                    gen_id,
+                    podcast: Some(pod),
+                    programs,
+                    error: None,
+                });
+            }
+            Err(e) => {
+                let _ = tx.send(WorkerMsg::PodcastDetailLoaded {
+                    gen_id,
+                    podcast: None,
+                    programs: vec![],
+                    error: Some(e.to_string()),
+                });
+            }
+        });
+    }
+
+    pub fn open_comments(&mut self) {
+        let Some(thread_id) = self.current_track().and_then(SavedTrack::thread_id) else {
+            self.say("仅支持查看在线曲目的评论");
+            return;
+        };
+        self.modal = Modal::Comments;
+        if self.comments_thread == thread_id && self.comments.is_some() {
+            return;
+        }
+        self.comments_thread.clone_from(&thread_id);
+        self.comments = None;
+        self.comments_loading = true;
+        if self.offline {
+            self.comments_loading = false;
+            return;
+        }
+        let client = self.netease.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || match client.thread_comments(&thread_id, 0, 30) {
+            Ok(page) => {
+                let _ = tx.send(WorkerMsg::CommentsLoaded {
+                    thread_id,
+                    page: Some(page),
+                    error: None,
+                });
+            }
+            Err(e) => {
+                let _ = tx.send(WorkerMsg::CommentsLoaded {
+                    thread_id,
+                    page: None,
+                    error: Some(e.to_string()),
+                });
+            }
+        });
+    }
+
     pub fn fetch_account(&mut self) {
         let client = self.netease.clone();
         let tx = self.tx.clone();
         thread::spawn(move || {
             let profile = client.account().ok().flatten();
-            let (made, saved) = if let Some(ref p) = profile {
-                client.user_playlists(p.user_id).unwrap_or_default()
+            let (made, saved, liked) = if let Some(ref p) = profile {
+                let (m, s) = client.user_playlists(p.user_id).unwrap_or_default();
+                let l = client.liked_ids(p.user_id).unwrap_or_default();
+                (m, s, l)
             } else {
-                (vec![], vec![])
+                (vec![], vec![], vec![])
             };
             let _ = tx.send(WorkerMsg::AccountLoaded {
                 profile,
                 made,
                 saved,
+                liked,
             });
         });
     }
@@ -883,8 +1277,10 @@ impl Model {
         self.search_loading = true;
         let kind = match self.search_tab {
             SearchTab::Songs => SearchType::Songs,
+            SearchTab::Artists => SearchType::Artists,
             SearchTab::Playlists => SearchType::Playlists,
             SearchTab::Albums => SearchType::Albums,
+            SearchTab::Podcasts => SearchType::Podcasts,
         };
         let client = self.netease.clone();
         let tx = self.tx.clone();
@@ -962,6 +1358,39 @@ impl Model {
         });
     }
 
+    pub fn open_artist(&mut self, id: i64) {
+        if id <= 0 {
+            return;
+        }
+        self.prev_page = self.page;
+        self.page = Page::Artist(id);
+        self.now_playing = false;
+        self.modal = Modal::None;
+        self.scroll_y = 0.0;
+        self.active_artist = None;
+        self.detail_loading = true;
+        self.detail_gen += 1;
+        let gen_id = self.detail_gen;
+        let client = self.netease.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || match client.artist_detail(id) {
+            Ok(ar) => {
+                let _ = tx.send(WorkerMsg::ArtistLoaded {
+                    gen_id,
+                    artist: Some(ar),
+                    error: None,
+                });
+            }
+            Err(e) => {
+                let _ = tx.send(WorkerMsg::ArtistLoaded {
+                    gen_id,
+                    artist: None,
+                    error: Some(e.to_string()),
+                });
+            }
+        });
+    }
+
     pub fn start_qr_login(&mut self) {
         self.qr_key = None;
         self.qr_matrix = None;
@@ -997,6 +1426,32 @@ impl Model {
         });
     }
 
+    fn sync_discord(&mut self) {
+        if self.offline {
+            return;
+        }
+        let presence = if self.player.state() == State::Playing
+            && let Some(tr) = self.current_track()
+        {
+            let now = now_epoch_ms();
+            let elapsed = self.time().as_millis() as u64;
+            let total = self.duration().map_or(0, |d| d.as_millis() as u64);
+            let start = now.saturating_sub(elapsed);
+            let end = (total > elapsed).then_some(start + total);
+            Some(Presence {
+                title: tr.title.clone(),
+                artist: tr.artist.clone(),
+                album: tr.album.clone(),
+                cover_url: tr.cover_url.clone(),
+                start_epoch_ms: Some(start),
+                end_epoch_ms: end,
+            })
+        } else {
+            None
+        };
+        self.discord.update(self.settings.discord_rpc, presence);
+    }
+
     pub fn tick(&mut self, dt: f32) -> Result<bool> {
         let before = self.player.state();
         self.player.update();
@@ -1006,8 +1461,18 @@ impl Model {
         let now_state = self.player.state();
         let mut changed = before != now_state || now_state == State::Playing;
 
-        // Auto-advance queue when track finishes
+        // Auto-advance queue & scrobble when track finishes
         if now_state == State::Ended && self.last_track_state != State::Ended && !self.offline {
+            if let Some(tr) = self.current_track()
+                && tr.id > 0
+            {
+                let client = self.netease.clone();
+                let id = tr.id;
+                let secs = self.duration().map_or(180, |d| d.as_secs());
+                thread::spawn(move || {
+                    let _ = client.scrobble(id, 0, secs);
+                });
+            }
             match self.queue_mode {
                 Mode::One => self.load_current_track(),
                 Mode::Order => {
@@ -1023,7 +1488,8 @@ impl Model {
         self.last_track_state = now_state;
 
         // Enable real-time FFT only when Now Playing is visible & playing
-        let need_fft = self.now_playing && now_state == State::Playing;
+        let need_fft =
+            self.now_playing && now_state == State::Playing && !self.settings.power_saver;
         self.player.set_analyzing(need_fft);
         if need_fft {
             self.analysis = self.player.analysis();
@@ -1072,12 +1538,15 @@ impl Model {
                     gen_id,
                     audio_path,
                     quality_label,
+                    gain_db,
+                    peak,
                     timeline,
                     cover_pixels,
                     palette,
                 } if gen_id == self.load_gen => {
                     self.loading_online = false;
                     self.quality_badge = quality_label.clone();
+                    self.current_gain = (gain_db, peak);
                     if let Some(tr) = self.queue_tracks.get_mut(self.queue_index) {
                         tr.quality_label = quality_label;
                     }
@@ -1091,6 +1560,8 @@ impl Model {
                         self.load_gen.saturating_mul(2654435761) | 1
                     };
                     self.reset_lyric_springs();
+                    self.player
+                        .set_replay_gain(gain_db, peak, self.settings.normalize_loudness);
                     self.player.play(vec![audio_path], 0);
                 }
                 WorkerMsg::OnlineTrackFailed { gen_id, error } if gen_id == self.load_gen => {
@@ -1148,14 +1619,116 @@ impl Model {
                         self.say(format!("加载专辑失败：{e}"));
                     }
                 }
+                WorkerMsg::ArtistLoaded {
+                    gen_id,
+                    artist,
+                    error,
+                } if gen_id == self.detail_gen => {
+                    self.detail_loading = false;
+                    self.active_artist = artist;
+                    if let Some(e) = error {
+                        self.say(format!("加载歌手失败：{e}"));
+                    }
+                }
+                WorkerMsg::FmLoaded {
+                    tracks,
+                    auto_play,
+                    error,
+                } => {
+                    self.fm_loading = false;
+                    if let Some(e) = error {
+                        self.say(format!("获取私人 FM 失败：{e}"));
+                    } else if !tracks.is_empty() {
+                        self.fm_tracks = tracks;
+                        if auto_play {
+                            let q = self.settings.quality.label();
+                            let saved: Vec<_> =
+                                self.fm_tracks.iter().map(|t| t.to_saved(q)).collect();
+                            self.start_queue(saved, 0);
+                        }
+                    }
+                }
+                WorkerMsg::CloudLoaded { drive, error } => {
+                    self.cloud_loading = false;
+                    self.cloud_drive = drive;
+                    if let Some(e) = error {
+                        self.say(format!("加载云盘失败：{e}"));
+                    }
+                }
+                WorkerMsg::CloudDeleted { track_id, ok } => {
+                    if ok {
+                        if let Some(d) = &mut self.cloud_drive {
+                            d.songs.retain(|t| t.id != track_id);
+                        }
+                        self.say("已从云盘删除");
+                    } else {
+                        self.say("云盘删除失败");
+                    }
+                }
+                WorkerMsg::PodcastsLoaded { rec, hot, error } => {
+                    self.podcasts_loading = false;
+                    self.podcasts_rec = rec;
+                    self.podcasts_hot = hot;
+                    if let Some(e) = error {
+                        self.say(format!("加载播客失败：{e}"));
+                    }
+                }
+                WorkerMsg::PodcastDetailLoaded {
+                    gen_id,
+                    podcast,
+                    programs,
+                    error,
+                } if gen_id == self.detail_gen => {
+                    self.detail_loading = false;
+                    self.active_podcast = podcast.map(|p| (p, programs));
+                    if let Some(e) = error {
+                        self.say(format!("加载播客详情失败：{e}"));
+                    }
+                }
+                WorkerMsg::CommentsLoaded {
+                    thread_id,
+                    page,
+                    error,
+                } if thread_id == self.comments_thread => {
+                    self.comments_loading = false;
+                    self.comments = page;
+                    if let Some(e) = error {
+                        self.say(format!("加载评论失败：{e}"));
+                    }
+                }
+                WorkerMsg::DownloadProgress {
+                    job_id,
+                    done,
+                    total,
+                } => {
+                    self.downloads
+                        .set_status(job_id, DownloadStatus::Running { done, total });
+                }
+                WorkerMsg::DownloadFinished { job_id, result } => {
+                    match result {
+                        Ok((path, quality)) => {
+                            self.downloads
+                                .set_status(job_id, DownloadStatus::Done { path, quality });
+                            self.say("下载完成");
+                        }
+                        Err(error) => {
+                            self.downloads
+                                .set_status(job_id, DownloadStatus::Failed { error });
+                        }
+                    }
+                    let _ = self.downloads.save(&self.dirs);
+                    self.pump_downloads();
+                }
                 WorkerMsg::AccountLoaded {
                     profile,
                     made,
                     saved,
+                    liked,
                 } => {
                     self.profile = profile;
                     self.user_made = made;
                     self.user_saved = saved;
+                    self.liked_ids = liked.into_iter().collect();
                 }
                 WorkerMsg::QrReady { key, side, bits } => {
                     self.qr_key = Some(key);
@@ -1204,10 +1777,9 @@ impl Model {
             }
         }
 
-        // Poll QR login if open
         self.poll_qr();
+        self.sync_discord();
 
-        // Expire toast after 3.2s
         if let Some((_, at)) = self.toast
             && at.elapsed() > Duration::from_millis(3200)
         {
@@ -1215,7 +1787,6 @@ impl Model {
             changed = true;
         }
 
-        // Smooth Now Playing reveal progress
         let np_target = if self.now_playing { 1.0 } else { 0.0 };
         if !self.motion_enabled() {
             if (self.np_progress - np_target).abs() > 0.001 {
@@ -1236,8 +1807,11 @@ impl Model {
             changed = true;
         }
 
-        // Animate Now Playing dynamic backdrop gently
-        if self.np_progress > 0.01 && self.motion_enabled() && now_state == State::Playing {
+        if self.np_progress > 0.01
+            && self.motion_enabled()
+            && self.settings.backdrop != BackdropStyle::Static
+            && now_state == State::Playing
+        {
             self.backdrop_phase = (self.backdrop_phase + dt.clamp(0.0, 0.05)) % 1000.0;
             changed = true;
         }
@@ -1271,8 +1845,6 @@ impl Model {
                 self.velocity = (self.velocity - omega * spring * t) * decay;
                 changed = true;
             }
-            // Staggered per-row spring: rows farther from the target trail slightly behind,
-            // creating the organic Apple Music wave transition!
             let active_idx = self.target.round() as isize;
             for i in 0..n_rows {
                 let dist = (i as isize - active_idx).unsigned_abs().min(8) as f32;
@@ -1297,6 +1869,13 @@ impl Model {
     }
 
     pub fn scroll(&mut self, delta_lines: f32) {
+        if matches!(
+            self.modal,
+            Modal::Comments | Modal::QueueDrawer | Modal::Settings(_)
+        ) {
+            self.modal_scroll_y = (self.modal_scroll_y + delta_lines * 52.0).max(0.0);
+            return;
+        }
         if self.modal != Modal::None {
             return;
         }
@@ -1387,22 +1966,30 @@ impl Model {
                 }
                 self.now_playing = false;
                 self.modal = Modal::None;
-                match page {
-                    Page::Discovery if self.discovery_playlists.is_empty() && !self.offline => {
-                        self.fetch_discovery();
+                if !self.offline {
+                    match page {
+                        Page::Discovery if self.discovery_playlists.is_empty() => {
+                            self.fetch_discovery();
+                        }
+                        Page::Daily if self.daily_songs.is_empty() => self.fetch_daily(),
+                        Page::PersonalFm if self.fm_tracks.is_empty() => self.fetch_fm(false),
+                        Page::Cloud if self.cloud_drive.is_none() => self.fetch_cloud(),
+                        Page::Podcast
+                            if self.podcasts_rec.is_empty() && self.podcasts_hot.is_empty() =>
+                        {
+                            self.fetch_podcasts();
+                        }
+                        Page::Search => self.search_focused = true,
+                        _ => {}
                     }
-                    Page::Daily if self.daily_songs.is_empty() && !self.offline => {
-                        self.fetch_daily();
-                    }
-                    Page::Search => {
-                        self.search_focused = true;
-                    }
-                    _ => {}
                 }
             }
             Action::Back => {
                 self.page = self.prev_page;
                 self.scroll_y = 0.0;
+            }
+            Action::SetDeck(idx) => {
+                self.deck_index = idx.min(3);
             }
             Action::OpenNowPlaying => {
                 if self.current_track().is_some() {
@@ -1422,22 +2009,27 @@ impl Model {
                 self.np_tab = tab;
                 self.scroll_y = 0.0;
             }
-            Action::ToggleFullscreen => {
-                self.request_toggle_fullscreen = true;
+            Action::ToggleFullscreen => self.request_toggle_fullscreen = true,
+            Action::ToggleMiniMode => {
+                self.mini_mode = !self.mini_mode;
+                self.request_toggle_mini = true;
             }
             Action::OpenModal(modal) => {
                 if self.modal == modal {
                     self.modal = Modal::None;
                 } else {
                     self.modal = modal;
+                    self.modal_scroll_y = 0.0;
                     if modal == Modal::Login && self.profile.is_none() && !self.offline {
                         self.start_qr_login();
                     }
                 }
             }
-            Action::CloseModal | Action::ModalBackdrop => {
-                self.modal = Modal::None;
+            Action::OpenComments => {
+                self.modal_scroll_y = 0.0;
+                self.open_comments();
             }
+            Action::CloseModal | Action::ModalBackdrop => self.modal = Modal::None,
             Action::ModalBody => {}
             Action::Previous => self.step_track(true),
             Action::Next => self.step_track(false),
@@ -1482,6 +2074,66 @@ impl Model {
                 }
             }
             Action::Slider(_) => {}
+            Action::ToggleLikeCurrent => {
+                let Some(tr) = self.current_track().cloned() else {
+                    return;
+                };
+                if tr.id <= 0 {
+                    self.say("仅支持收藏在线歌曲");
+                    return;
+                }
+                let next_like = !self.liked_ids.contains(&tr.id);
+                if next_like {
+                    self.liked_ids.insert(tr.id);
+                    self.say("已添加到我喜欢的音乐");
+                } else {
+                    self.liked_ids.remove(&tr.id);
+                    self.say("已取消喜欢");
+                }
+                if !self.offline {
+                    let client = self.netease.clone();
+                    thread::spawn(move || {
+                        let _ = client.like_song(tr.id, next_like);
+                    });
+                }
+            }
+            Action::DownloadCurrent => {
+                let Some(tr) = self.current_track().cloned() else {
+                    return;
+                };
+                if tr.id <= 0 {
+                    self.say("该曲目已在本地");
+                    return;
+                }
+                if self.downloads.enqueue(tr).is_some() {
+                    let _ = self.downloads.save(&self.dirs);
+                    self.pump_downloads();
+                    self.say("已加入下载队列");
+                } else {
+                    self.say("该曲目已在下载列表中");
+                }
+            }
+            Action::LikeComment(cid, like) => {
+                if let Some(page) = &mut self.comments {
+                    for c in page.hot.iter_mut().chain(page.latest.iter_mut()) {
+                        if c.id == cid {
+                            c.liked = like;
+                            if like {
+                                c.liked_count += 1;
+                            } else {
+                                c.liked_count = c.liked_count.saturating_sub(1);
+                            }
+                        }
+                    }
+                }
+                if !self.offline && !self.comments_thread.is_empty() {
+                    let client = self.netease.clone();
+                    let thread_id = self.comments_thread.clone();
+                    thread::spawn(move || {
+                        let _ = client.like_comment(&thread_id, cid, like);
+                    });
+                }
+            }
             Action::Lyric(row) => {
                 if !self.lyrics.plain()
                     && let Some(line) = self.lyrics.0.get(row)
@@ -1494,20 +2146,10 @@ impl Model {
             Action::ToggleTrans => {
                 self.settings.lyric_trans = !self.settings.lyric_trans;
                 let _ = self.settings.save(&self.dirs);
-                self.say(if self.settings.lyric_trans {
-                    "已开启翻译歌词"
-                } else {
-                    "已关闭翻译歌词"
-                });
             }
             Action::ToggleRoman => {
                 self.settings.lyric_roman = !self.settings.lyric_roman;
                 let _ = self.settings.save(&self.dirs);
-                self.say(if self.settings.lyric_roman {
-                    "已开启音译歌词"
-                } else {
-                    "已关闭音译歌词"
-                });
             }
             Action::ToggleLyricBlur => {
                 self.settings.lyric_blur = !self.settings.lyric_blur;
@@ -1598,13 +2240,10 @@ impl Model {
                 let tracks: Vec<_> = self.daily_songs.iter().map(|t| t.to_saved(q)).collect();
                 self.start_queue(tracks, idx);
             }
-            Action::PlayAllDaily => {
-                let q = self.settings.quality.label();
-                let tracks: Vec<_> = self.daily_songs.iter().map(|t| t.to_saved(q)).collect();
-                self.start_queue(tracks, 0);
-            }
+            Action::PlayAllDaily => self.activate(Action::PlayDailyIndex(0)),
             Action::OpenPlaylist(id) => self.open_playlist(id),
             Action::OpenAlbum(id) => self.open_album(id),
+            Action::OpenArtist(id) => self.open_artist(id),
             Action::PlayDetailIndex(idx) => {
                 let q = self.settings.quality.label();
                 let tracks = match self.page {
@@ -1618,14 +2257,17 @@ impl Model {
                         .as_ref()
                         .map(|a| a.songs.iter().map(|t| t.to_saved(q)).collect())
                         .unwrap_or_default(),
+                    Page::Artist(_) => self
+                        .active_artist
+                        .as_ref()
+                        .map(|a| a.songs.iter().map(|t| t.to_saved(q)).collect())
+                        .unwrap_or_default(),
                     _ => Vec::new(),
                 };
                 self.start_queue(tracks, idx);
             }
             Action::PlayAllDetail => self.activate(Action::PlayDetailIndex(0)),
-            Action::FocusSearch => {
-                self.search_focused = true;
-            }
+            Action::FocusSearch => self.search_focused = true,
             Action::SubmitSearch => self.submit_search(),
             Action::SetSearchTab(tab) => {
                 self.search_tab = tab;
@@ -1644,6 +2286,102 @@ impl Model {
                     .collect();
                 self.start_queue(tracks, idx);
             }
+            Action::SetFmMode(m) => {
+                self.fm_mode = match m {
+                    1 => "FAMILIAR",
+                    2 => "EXPLORE",
+                    _ => "DEFAULT",
+                };
+                self.fetch_fm(true);
+            }
+            Action::FmPlay => {
+                if self.fm_tracks.is_empty() {
+                    self.fetch_fm(true);
+                } else {
+                    let q = self.settings.quality.label();
+                    let tracks: Vec<_> = self.fm_tracks.iter().map(|t| t.to_saved(q)).collect();
+                    self.start_queue(tracks, 0);
+                }
+            }
+            Action::FmNext => {
+                if !self.fm_tracks.is_empty() {
+                    self.fm_tracks.remove(0);
+                }
+                if self.fm_tracks.is_empty() {
+                    self.fetch_fm(true);
+                } else {
+                    self.activate(Action::FmPlay);
+                }
+            }
+            Action::FmTrash => {
+                if let Some(tr) = self.fm_tracks.first().cloned() {
+                    if !self.offline {
+                        let client = self.netease.clone();
+                        thread::spawn(move || {
+                            let _ = client.fm_trash(tr.id);
+                        });
+                    }
+                    self.say("已移出私人 FM 推荐");
+                    self.activate(Action::FmNext);
+                }
+            }
+            Action::RefreshCloud => self.fetch_cloud(),
+            Action::PlayCloudIndex(idx) => {
+                if let Some(d) = &self.cloud_drive {
+                    let q = self.settings.quality.label();
+                    let tracks: Vec<_> = d.songs.iter().map(|t| t.to_saved(q)).collect();
+                    self.start_queue(tracks, idx);
+                }
+            }
+            Action::PlayAllCloud => self.activate(Action::PlayCloudIndex(0)),
+            Action::DeleteCloudTrack(track_id) => {
+                if let Some(d) = &self.cloud_drive {
+                    let fid = d.file_ids.get(&track_id).copied().unwrap_or(track_id);
+                    let client = self.netease.clone();
+                    let tx = self.tx.clone();
+                    thread::spawn(move || {
+                        let ok = client.cloud_delete(&[fid]).is_ok();
+                        let _ = tx.send(WorkerMsg::CloudDeleted { track_id, ok });
+                    });
+                }
+            }
+            Action::OpenPodcast(id) => self.open_podcast(id),
+            Action::PlayPodcastEpisode(idx) => {
+                if let Some((pod, progs)) = &self.active_podcast {
+                    let tracks: Vec<_> = progs
+                        .iter()
+                        .map(|p| p.to_track(pod).to_saved("播客"))
+                        .collect();
+                    self.start_queue(tracks, idx);
+                }
+            }
+            Action::PlayAllPodcast => self.activate(Action::PlayPodcastEpisode(0)),
+            Action::RetryFailedDownloads => {
+                let n = self.downloads.retry_failed();
+                let _ = self.downloads.save(&self.dirs);
+                self.pump_downloads();
+                self.say(format!("已重试 {n} 个失败任务"));
+            }
+            Action::ClearDoneDownloads => {
+                self.downloads.clear_done();
+                let _ = self.downloads.save(&self.dirs);
+                self.say("已清除已完成下载记录");
+            }
+            Action::RemoveDownload(idx) => {
+                self.downloads.remove(idx);
+                let _ = self.downloads.save(&self.dirs);
+            }
+            Action::PlayDownload(idx) => {
+                if let Some(item) = self.downloads.items.get(idx)
+                    && let DownloadStatus::Done { path, quality } = &item.status
+                {
+                    let mut tr = item.track.clone();
+                    tr.local_path = Some(path.clone());
+                    tr.quality_label.clone_from(quality);
+                    self.start_queue(vec![tr], 0);
+                }
+            }
+            Action::ChooseDownloadDir => self.request_choose_download_dir = true,
             Action::SetAppearance(app) => {
                 self.settings.appearance = app;
                 let _ = self.settings.save(&self.dirs);
@@ -1651,6 +2389,20 @@ impl Model {
             Action::SetMotion(m) => {
                 self.settings.motion = m;
                 let _ = self.settings.save(&self.dirs);
+            }
+            Action::SetBackdrop(style) => {
+                self.settings.backdrop = style;
+                let _ = self.settings.save(&self.dirs);
+                self.say(format!("播放页背景：{}", style.label()));
+            }
+            Action::TogglePowerSaver => {
+                self.settings.power_saver = !self.settings.power_saver;
+                let _ = self.settings.save(&self.dirs);
+                self.say(if self.settings.power_saver {
+                    "已开启省电模式（关闭模糊与动态背景）"
+                } else {
+                    "已关闭省电模式"
+                });
             }
             Action::SetAccent(rgb) => {
                 self.settings.accent_rgb = rgb;
@@ -1665,6 +2417,72 @@ impl Model {
                 self.settings.quality = q;
                 let _ = self.settings.save(&self.dirs);
                 self.say(format!("在线音质已设为 {}", q.label()));
+            }
+            Action::ToggleNormalizeLoudness => {
+                self.settings.normalize_loudness = !self.settings.normalize_loudness;
+                self.player.set_replay_gain(
+                    self.current_gain.0,
+                    self.current_gain.1,
+                    self.settings.normalize_loudness,
+                );
+                let _ = self.settings.save(&self.dirs);
+            }
+            Action::CycleSpeed => {
+                let speeds = [0.75f32, 1.0, 1.25, 1.5, 2.0];
+                let idx = speeds
+                    .iter()
+                    .position(|&s| (s - self.settings.playback_speed).abs() < 0.05)
+                    .unwrap_or(1);
+                let next = speeds[(idx + 1) % speeds.len()];
+                self.settings.playback_speed = next;
+                self.player.set_speed(next);
+                let _ = self.settings.save(&self.dirs);
+                self.say(format!("播放倍速：{next:.2}×"));
+            }
+            Action::CycleFade => {
+                let fades = [0u32, 400, 1200, 2500];
+                let idx = fades
+                    .iter()
+                    .position(|&f| f == self.settings.fade_ms)
+                    .unwrap_or(1);
+                let next = fades[(idx + 1) % fades.len()];
+                self.settings.fade_ms = next;
+                self.player.set_fade_ms(next);
+                let _ = self.settings.save(&self.dirs);
+            }
+            Action::CycleAudioDevice => {
+                self.audio_devices = Player::list_devices();
+                let next = if self.audio_devices.is_empty() {
+                    String::new()
+                } else if self.settings.audio_device.is_empty() {
+                    self.audio_devices[0].clone()
+                } else if let Some(i) = self
+                    .audio_devices
+                    .iter()
+                    .position(|d| d == &self.settings.audio_device)
+                {
+                    if i + 1 < self.audio_devices.len() {
+                        self.audio_devices[i + 1].clone()
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    String::new()
+                };
+                self.settings.audio_device.clone_from(&next);
+                let _ = self.settings.save(&self.dirs);
+                self.switch_audio_device((!next.is_empty()).then_some(next.as_str()));
+                let lbl = if next.is_empty() {
+                    "系统默认"
+                } else {
+                    next.as_str()
+                };
+                self.say(format!("输出设备：{lbl}"));
+            }
+            Action::ToggleDiscordRpc => {
+                self.settings.discord_rpc = !self.settings.discord_rpc;
+                let _ = self.settings.save(&self.dirs);
+                self.sync_discord();
             }
             Action::ToggleLyricGlow => {
                 self.settings.lyric_glow = !self.settings.lyric_glow;
@@ -1724,6 +2542,8 @@ impl Model {
                 self.profile = None;
                 self.user_made.clear();
                 self.user_saved.clear();
+                self.liked_ids.clear();
+                self.cloud_drive = None;
                 self.modal = Modal::None;
                 self.say("已退出登录");
             }
@@ -1774,6 +2594,18 @@ mod tests {
         m.activate(Action::Lyric(1));
         assert!(m.follow);
         assert_eq!(m.player.position(), Duration::from_secs(3));
+
+        // Mini mode, backdrop, playback speed, fade, and loudness normalization toggle state cleanly.
+        assert!(!m.mini_mode);
+        m.activate(Action::ToggleMiniMode);
+        assert!(m.mini_mode && m.request_toggle_mini);
+        m.activate(Action::SetBackdrop(BackdropStyle::Ripple));
+        assert_eq!(m.settings.backdrop, BackdropStyle::Ripple);
+        m.activate(Action::CycleSpeed);
+        assert!((m.settings.playback_speed - 1.25).abs() < 0.01);
+        m.activate(Action::TogglePowerSaver);
+        assert!(m.settings.power_saver && !m.motion_enabled());
+
         let _ = std::fs::remove_dir_all(&root);
         Ok(())
     }

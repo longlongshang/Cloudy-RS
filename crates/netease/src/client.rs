@@ -486,20 +486,362 @@ impl NeteaseClient {
             .get("albums")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
+        let artists: Vec<ArtistProfile> = r
+            .get("artists")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
         let playlists: Vec<Playlist> = r
             .get("playlists")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
-        let total = ["songCount", "albumCount", "playlistCount", "artistCount"]
-            .iter()
-            .filter_map(|k| r.get(*k).and_then(Value::as_u64))
-            .sum::<u64>() as usize;
+        let podcasts: Vec<Podcast> = r
+            .get("djRadios")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let total = [
+            "songCount",
+            "albumCount",
+            "playlistCount",
+            "artistCount",
+            "djRadiosCount",
+        ]
+        .iter()
+        .filter_map(|k| r.get(*k).and_then(Value::as_u64))
+        .sum::<u64>() as usize;
         Ok(SearchResult {
             songs,
             albums,
+            artists,
             playlists,
+            podcasts,
             total,
         })
+    }
+
+    pub fn search_suggest(&self, query: &str) -> Result<SearchSuggestions> {
+        let val = self.web_get("/api/search/suggest/web", &[("s", query.to_owned())])?;
+        let Some(r) = val.get("result") else {
+            return Ok(SearchSuggestions::default());
+        };
+        let names = |key: &str| -> Vec<String> {
+            r.get(key)
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| item.get("name").and_then(Value::as_str))
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Ok(SearchSuggestions {
+            songs: names("songs"),
+            artists: names("artists"),
+            playlists: names("playlists"),
+        })
+    }
+
+    pub fn artist_detail(&self, id: i64) -> Result<ArtistProfile> {
+        let val = self.web_get(&format!("/api/v1/artist/{id}"), &[])?;
+        let mut ar: ArtistProfile =
+            serde_json::from_value(val.get("artist").cloned().ok_or("missing artist field")?)?;
+        let mut songs: Vec<Track> = serde_json::from_value(
+            val.get("hotSongs")
+                .cloned()
+                .unwrap_or_else(|| Value::Array(vec![])),
+        )
+        .unwrap_or_default();
+        self.attach_detail_privileges(&mut songs);
+        ar.songs = songs;
+        if let Ok(albums) = self.artist_albums(id, 30, 0) {
+            ar.albums = albums;
+        }
+        Ok(ar)
+    }
+
+    pub fn artist_albums(&self, id: i64, limit: usize, offset: usize) -> Result<Vec<AlbumProfile>> {
+        let val = self.web_get(
+            &format!("/api/artist/albums/{id}"),
+            &[("limit", limit.to_string()), ("offset", offset.to_string())],
+        )?;
+        Ok(serde_json::from_value(
+            val.get("hotAlbums")
+                .cloned()
+                .unwrap_or_else(|| Value::Array(vec![])),
+        )
+        .unwrap_or_default())
+    }
+
+    pub fn liked_ids(&self, uid: i64) -> Result<Vec<i64>> {
+        let mut data = Map::new();
+        data.insert("uid".into(), json!(uid.to_string()));
+        let val = self.eapi_post("/api/song/like/get", data)?;
+        let code = val.get("code").and_then(Value::as_i64).unwrap_or(0);
+        if code != 200 {
+            return Err(format!("liked_ids failed: code {code}").into());
+        }
+        Ok(serde_json::from_value(
+            val.get("ids")
+                .cloned()
+                .unwrap_or_else(|| Value::Array(vec![])),
+        )
+        .unwrap_or_default())
+    }
+
+    /// Personal FM tracks (`mode`: `"DEFAULT"`, `"FAMILIAR"`, `"EXPLORE"`).
+    pub fn personal_fm(&self, mode: &str) -> Result<Vec<Track>> {
+        let mut data = Map::new();
+        data.insert("mode".into(), json!(mode));
+        data.insert("limit".into(), json!(5));
+        let val = self.eapi_post("/api/v1/radio/get", data)?;
+        let code = val.get("code").and_then(Value::as_i64).unwrap_or(0);
+        if code != 200 {
+            return Err(format!("personal_fm failed: code {code}").into());
+        }
+        let ids: Vec<i64> = val
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.get("id").and_then(Value::as_i64))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.song_details(&ids)
+    }
+
+    pub fn fm_trash(&self, id: i64) -> Result<()> {
+        let mut data = Map::new();
+        data.insert("songId".into(), json!(id.to_string()));
+        data.insert("alg".into(), json!("RT"));
+        data.insert("time".into(), json!("25"));
+        let val = self.eapi_post("/api/radio/trash/add", data)?;
+        let code = val.get("code").and_then(Value::as_i64).unwrap_or(0);
+        if code != 200 {
+            return Err(format!("fm_trash failed: code {code}").into());
+        }
+        Ok(())
+    }
+
+    pub fn heart_mode(&self, song_id: i64, playlist_id: i64) -> Result<Vec<Track>> {
+        let mut data = Map::new();
+        data.insert("songId".into(), json!(song_id.to_string()));
+        data.insert("startMusicId".into(), json!(song_id.to_string()));
+        data.insert("playlistId".into(), json!(playlist_id.to_string()));
+        data.insert("type".into(), json!("fromPlayOne"));
+        data.insert("count".into(), json!(1));
+        let val = self.eapi_post("/api/playmode/intelligence/list", data)?;
+        let mut tracks = Vec::new();
+        if let Some(arr) = val.get("data").and_then(Value::as_array) {
+            for item in arr {
+                if let Some(si) = item.get("songInfo")
+                    && let Ok(tr) = serde_json::from_value::<Track>(si.clone())
+                {
+                    tracks.push(tr);
+                }
+            }
+        }
+        self.attach_detail_privileges(&mut tracks);
+        Ok(tracks)
+    }
+
+    pub fn thread_comments(
+        &self,
+        thread_id: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<CommentsPage> {
+        let val = self.web_get(
+            &format!("/api/v1/resource/comments/{thread_id}"),
+            &[("limit", limit.to_string()), ("offset", offset.to_string())],
+        )?;
+        Ok(serde_json::from_value(val)?)
+    }
+
+    pub fn like_comment(&self, thread_id: &str, comment_id: i64, like: bool) -> Result<()> {
+        let path = if like {
+            "/api/v1/comment/like"
+        } else {
+            "/api/v1/comment/unlike"
+        };
+        let mut data = Map::new();
+        data.insert("threadId".into(), json!(thread_id));
+        data.insert("commentId".into(), json!(comment_id.to_string()));
+        let val = self.eapi_post(path, data)?;
+        let code = val.get("code").and_then(Value::as_i64).unwrap_or(0);
+        if code != 200 {
+            return Err(format!("like_comment failed: code {code}").into());
+        }
+        Ok(())
+    }
+
+    pub fn cloud_songs(&self) -> Result<CloudDrive> {
+        let mut drive = CloudDrive::default();
+        let mut offset = 0usize;
+        loop {
+            let val = self.web_get(
+                "/api/v1/cloud/get",
+                &[("limit", "200".into()), ("offset", offset.to_string())],
+            )?;
+            drive.used_bytes = val
+                .get("size")
+                .and_then(|v| {
+                    v.as_i64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(drive.used_bytes);
+            drive.max_bytes = val
+                .get("maxSize")
+                .and_then(|v| {
+                    v.as_i64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(drive.max_bytes);
+            let items = val
+                .get("data")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let count = items.len();
+            for item in items {
+                let song_id = item.get("songId").and_then(Value::as_i64).unwrap_or(0);
+                let mut tr: Track = item
+                    .get("simpleSong")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                if tr.id == 0 {
+                    tr.id = song_id;
+                }
+                if tr.name.is_empty() {
+                    tr.name = item
+                        .get("songName")
+                        .or_else(|| item.get("fileName"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+                if tr.artists.is_empty()
+                    && let Some(a) = item.get("artist").and_then(Value::as_str)
+                    && !a.is_empty()
+                {
+                    tr.artists.push(Artist {
+                        id: 0,
+                        name: a.to_owned(),
+                    });
+                }
+                if tr.album.name.is_empty()
+                    && let Some(al) = item.get("album").and_then(Value::as_str)
+                {
+                    tr.album.name = al.to_owned();
+                }
+                let pl = tr.privilege.as_ref().map_or(320000, |p| p.pl.max(320000));
+                tr.privilege = Some(Privilege {
+                    id: tr.id,
+                    st: 0,
+                    pl,
+                    cs: true,
+                });
+                let fid = if song_id > 0 { song_id } else { tr.id };
+                drive.file_ids.insert(tr.id, fid);
+                drive.songs.push(tr);
+            }
+            let has_more = val.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
+            if !has_more || count == 0 || offset >= 2000 {
+                break;
+            }
+            offset += 200;
+        }
+        Ok(drive)
+    }
+
+    pub fn cloud_delete(&self, ids: &[i64]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let mut data = Map::new();
+        data.insert("songIds".into(), json!(format!("[{list}]")));
+        let val = self.eapi_post("/api/cloud/del", data)?;
+        let code = val.get("code").and_then(Value::as_i64).unwrap_or(0);
+        if code != 200 {
+            return Err(format!("cloud_delete failed: code {code}").into());
+        }
+        Ok(())
+    }
+
+    pub fn recommended_podcasts(&self) -> Result<Vec<Podcast>> {
+        let val = self.web_get("/api/djradio/recommend/v1", &[])?;
+        Ok(serde_json::from_value(
+            val.get("djRadios")
+                .cloned()
+                .unwrap_or_else(|| Value::Array(vec![])),
+        )
+        .unwrap_or_default())
+    }
+
+    pub fn hot_podcasts(&self, limit: usize, offset: usize) -> Result<Vec<Podcast>> {
+        let val = self.web_get(
+            "/api/djradio/hot/v1",
+            &[("limit", limit.to_string()), ("offset", offset.to_string())],
+        )?;
+        Ok(serde_json::from_value(
+            val.get("djRadios")
+                .cloned()
+                .unwrap_or_else(|| Value::Array(vec![])),
+        )
+        .unwrap_or_default())
+    }
+
+    pub fn podcast_detail(&self, id: i64) -> Result<Podcast> {
+        let val = self.web_get("/api/djradio/v2/get", &[("id", id.to_string())])?;
+        Ok(serde_json::from_value(
+            val.get("data").cloned().ok_or("missing podcast data")?,
+        )?)
+    }
+
+    pub fn podcast_programs(
+        &self,
+        radio_id: i64,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Program>> {
+        let val = self.web_get(
+            "/api/dj/program/byradio",
+            &[
+                ("radioId", radio_id.to_string()),
+                ("limit", limit.to_string()),
+                ("offset", offset.to_string()),
+                ("asc", "false".into()),
+            ],
+        )?;
+        Ok(serde_json::from_value(
+            val.get("programs")
+                .cloned()
+                .unwrap_or_else(|| Value::Array(vec![])),
+        )
+        .unwrap_or_default())
+    }
+
+    pub fn scrobble(&self, track_id: i64, source_id: i64, seconds: u64) -> Result<()> {
+        if !self.has_session() || track_id <= 0 {
+            return Ok(());
+        }
+        let logs = json!([{
+            "action": "play",
+            "json": {
+                "download": 0,
+                "end": "playend",
+                "id": track_id.to_string(),
+                "sourceId": source_id.max(0).to_string(),
+                "time": seconds,
+                "type": "song",
+                "wifi": 0
+            }
+        }]);
+        let mut data = Map::new();
+        data.insert("logs".into(), Value::String(logs.to_string()));
+        let _ = self.eapi_post("/api/feedback/weblog", data)?;
+        Ok(())
     }
 
     /// Resolve a playable audio stream URL for `id` at `level`, with EAPI primary,
@@ -608,13 +950,33 @@ impl NeteaseClient {
     }
 
     pub fn fetch_bytes(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>> {
+        self.fetch_bytes_with_progress(url, max_bytes, |_, _| {})
+    }
+
+    pub fn fetch_bytes_with_progress(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        mut on_progress: impl FnMut(u64, u64),
+    ) -> Result<Vec<u8>> {
         let resp = self.agent.get(url).set("User-Agent", WEB_UA).call()?;
-        let mut out = Vec::new();
-        resp.into_reader()
-            .take(max_bytes as u64 + 1)
-            .read_to_end(&mut out)?;
-        if out.len() > max_bytes {
-            return Err("response exceeds max byte limit".into());
+        let total = resp
+            .header("content-length")
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let mut reader = resp.into_reader();
+        let mut out = Vec::with_capacity((total as usize).min(4 << 20));
+        let mut buf = [0u8; 32 * 1024];
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            if out.len() + n > max_bytes {
+                return Err("response exceeds max byte limit".into());
+            }
+            out.extend_from_slice(&buf[..n]);
+            on_progress(out.len() as u64, total);
         }
         Ok(out)
     }

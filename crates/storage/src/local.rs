@@ -36,6 +36,9 @@ impl LocalTrack {
             cover_url: String::new(),
             duration_ms: self.duration_ms,
             quality_label: self.quality_label.clone(),
+            artist_id: 0,
+            album_id: 0,
+            program_id: 0,
         }
     }
 }

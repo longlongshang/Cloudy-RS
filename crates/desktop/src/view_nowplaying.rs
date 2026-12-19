@@ -2,7 +2,7 @@
 //! staggered spring lyrics with smooth offscreen depth-of-field blur & left-anchor
 //! focus scaling, Flow mode, real-time 48-band stereo FFT Analysis, and Queue tab.
 use crate::{
-    art::SIDE,
+    art::{CoverPalette, SIDE},
     canvas::{Canvas, Text, rect},
     model::{Action, Modal, Model, NpTab, SliderKind},
     theme::{CORNER_MD, CORNER_SM, Color, WHITE},
@@ -10,14 +10,19 @@ use crate::{
 };
 use cloudy_core::lyrics::Line;
 use cloudy_playback::{Result, State, queue::Mode};
-use cloudy_storage::settings::MotionLevel;
+use cloudy_storage::settings::{BackdropStyle, MotionLevel};
 
 pub fn draw_now_playing(c: &mut Canvas, m: &mut Model) -> Result<()> {
     let w = c.width;
     let h = c.height;
     let bass = m.analysis.bass_energy;
     let motion = m.motion_enabled();
-    c.backdrop_cover(m.cover_palette, m.backdrop_phase, bass, motion)?;
+    let style = if m.settings.power_saver {
+        BackdropStyle::Static
+    } else {
+        m.settings.backdrop
+    };
+    draw_backdrop(c, style, m.cover_palette, m.backdrop_phase, bass, motion)?;
 
     draw_top_strip(c, m, w)?;
 
@@ -26,6 +31,111 @@ pub fn draw_now_playing(c: &mut Canvas, m: &mut Model) -> Result<()> {
         NpTab::Flow => draw_flow_stage(c, m, w, h)?,
         NpTab::Analysis => draw_analysis_pane(c, m, w, h)?,
         NpTab::Queue => draw_np_queue(c, m, w, h)?,
+    }
+    Ok(())
+}
+
+/// Renders all 5 Cloudy dynamic backdrop modes (`Silk`, `Smoke`, `Ripple`, `Pixel`, `Static`)
+/// identically on both Windows Direct2D and Linux `tiny-skia`.
+fn draw_backdrop(
+    c: &Canvas,
+    style: BackdropStyle,
+    pal: CoverPalette,
+    phase: f32,
+    bass: f32,
+    motion: bool,
+) -> Result<()> {
+    let w = c.width;
+    let h = c.height;
+    let t = if motion { phase } else { 0.0 };
+    match style {
+        BackdropStyle::Silk => {
+            c.backdrop_cover(pal, phase, bass, motion)?;
+        }
+        BackdropStyle::Static => {
+            c.backdrop_cover(pal, 0.0, 0.0, false)?;
+        }
+        BackdropStyle::Smoke => {
+            c.backdrop_cover(pal, 0.0, 0.0, false)?;
+            let plumes = [
+                (0.18, 0.30, 0.56, 0.28, pal.glow_a, 0.34, 0.21f32, 0.0f32),
+                (0.76, 0.24, 0.52, 0.30, pal.glow_b, 0.30, 0.17, 1.3),
+                (
+                    0.48,
+                    0.68,
+                    0.64,
+                    0.32,
+                    pal.accent,
+                    0.22 + bass * 0.08,
+                    0.14,
+                    2.6,
+                ),
+                (0.84, 0.78, 0.48, 0.28, pal.glow_a, 0.24, 0.19, 4.1),
+            ];
+            for (fx, fy, rx, ry, rgb, a, sp, off) in plumes {
+                let cx = w * (fx + 0.09 * (t * sp + off).sin());
+                let cy = h * (fy + 0.07 * (t * sp * 0.8 + off).cos());
+                c.radial_glow(cx, cy, w * rx, h * ry, rgb, a)?;
+            }
+            c.fill_rect(rect(0.0, 0.0, w, h), Color::rgba(0x0b0c10, 0.22));
+        }
+        BackdropStyle::Ripple => {
+            c.backdrop_cover(pal, t * 0.4, bass, motion)?;
+            let cx = w * 0.30;
+            let cy = h * 0.46;
+            let max_r = w.max(h) * 0.92;
+            c.radial_glow(
+                cx,
+                cy,
+                w * 0.36 * (1.0 + bass * 0.18),
+                h * 0.42 * (1.0 + bass * 0.18),
+                pal.accent,
+                0.24,
+            )?;
+            for i in 0..5 {
+                let prog = (t * 0.11 + i as f32 * 0.20).fract();
+                let rad = 90.0 + prog * max_r;
+                let alpha = (1.0 - prog).powf(1.5) * (0.20 + bass * 0.12);
+                let ring_rgb = if i % 2 == 0 { pal.glow_a } else { pal.accent };
+                c.pane_outline(
+                    rect(cx - rad, cy - rad, rad * 2.0, rad * 2.0),
+                    rad,
+                    Color::rgba(ring_rgb, alpha),
+                    2.2,
+                );
+            }
+        }
+        BackdropStyle::Pixel => {
+            c.backdrop_cover(pal, 0.0, 0.0, false)?;
+            let cols = 16usize;
+            let rows = 10usize;
+            let cw = w / cols as f32;
+            let ch = h / rows as f32;
+            let gap = 5.0;
+            let swatches = [pal.glow_a, pal.glow_b, pal.accent, pal.top];
+            for r in 0..rows {
+                for col in 0..cols {
+                    let wave = ((col as f32 * 0.55 + t * 0.75).sin()
+                        * (r as f32 * 0.62 - t * 0.55).cos()
+                        + 1.0)
+                        * 0.5;
+                    let alpha = 0.04 + wave * (0.14 + bass * 0.08);
+                    let rgb = swatches[(r * 3 + col) % swatches.len()];
+                    c.pane(
+                        rect(
+                            col as f32 * cw + gap * 0.5,
+                            r as f32 * ch + gap * 0.5,
+                            (cw - gap).max(4.0),
+                            (ch - gap).max(4.0),
+                        ),
+                        8.0,
+                        rgb,
+                        alpha,
+                    );
+                }
+            }
+            c.fill_rect(rect(0.0, 0.0, w, h), Color::rgba(0x0b0b0e, 0.24));
+        }
     }
     Ok(())
 }
@@ -70,8 +180,16 @@ fn draw_top_strip(c: &mut Canvas, m: &mut Model, w: f32) -> Result<()> {
         );
     }
 
-    // Right quick tool buttons: 译, 音, 词(桌面), 音效, 全屏
-    let tools = [
+    // Right quick tool buttons (responsive so they never collide with centered tabs)
+    let next_backdrop = {
+        let all = BackdropStyle::ALL;
+        let idx = all
+            .iter()
+            .position(|&s| s == m.settings.backdrop)
+            .unwrap_or(0);
+        all[(idx + 1) % all.len()]
+    };
+    let mut tools: Vec<(Action, &str, bool)> = vec![
         (
             Action::ToggleFullscreen,
             if m.fullscreen { "退出" } else { "全屏" },
@@ -95,10 +213,26 @@ fn draw_top_strip(c: &mut Canvas, m: &mut Model, w: f32) -> Result<()> {
         (Action::ToggleRoman, "音", m.settings.lyric_roman),
         (Action::ToggleTrans, "译", m.settings.lyric_trans),
     ];
+    if w >= 1000.0 {
+        tools.insert(1, (Action::ToggleMiniMode, "迷", m.mini_mode));
+        tools.insert(
+            4,
+            (
+                Action::SetBackdrop(next_backdrop),
+                m.settings.backdrop.label(),
+                m.settings.backdrop != BackdropStyle::Silk,
+            ),
+        );
+    }
+
+    let min_x = seg_x + seg_w + 14.0;
     let mut rx = w - 24.0;
     for (action, label, active) in tools {
         let t = c.layout_weight(label, 12.0, 600, 120.0)?;
-        let bw = (t.width + 20.0).max(32.0);
+        let bw = (t.width + 18.0).max(30.0);
+        if rx - bw < min_x {
+            break;
+        }
         rx -= bw;
         let br = rect(rx, 21.0, bw, 30.0);
         m.hits.push(br, action);
@@ -113,7 +247,7 @@ fn draw_top_strip(c: &mut Canvas, m: &mut Model, w: f32) -> Result<()> {
             br.top + 15.0,
             if active { 0.98 } else { 0.68 },
         );
-        rx -= 8.0;
+        rx -= 6.0;
     }
     Ok(())
 }
@@ -164,7 +298,7 @@ fn draw_left_column(
         );
     }
 
-    let (title, artist, album) = m
+    let (title, artist, album, artist_id) = m
         .current_track()
         .map(|t| {
             (
@@ -183,20 +317,78 @@ fn draw_left_column(
                 } else {
                     t.album.clone()
                 },
+                t.artist_id,
             )
         })
-        .unwrap_or_else(|| ("未选择歌曲".into(), "Cloudy-RS".into(), "".into()));
+        .unwrap_or_else(|| ("未选择歌曲".into(), "Cloudy-RS".into(), "".into(), 0));
 
-    c.clip(rect(x, top_y + cover_size + 12.0, width, 96.0 * scale));
+    // Social & download micro-actions aligned right of title row (♥, 评, ↓)
+    let action_y = top_y + cover_size + 32.0 * scale;
+    let liked = m.is_current_liked();
+    let quick = [
+        (Action::DownloadCurrent, "↓", false),
+        (Action::OpenComments, "评", m.modal == Modal::Comments),
+        (
+            Action::ToggleLikeCurrent,
+            if liked { "♥" } else { "♡" },
+            liked,
+        ),
+    ];
+    let mut qx = x + width;
+    for (act, lbl, active) in quick {
+        qx -= 28.0;
+        let qr = rect(qx, action_y, 28.0, 28.0);
+        m.hits.push(qr, act);
+        if active {
+            c.pane(qr, 14.0, WHITE, 0.20);
+        } else if is_active(m, act) {
+            c.pane(qr, 14.0, WHITE, 0.12);
+        }
+        let qt = c.layout_weight(lbl, 13.5, 600, 28.0)?;
+        c.text_colored(
+            &qt,
+            qr.left + (28.0 - qt.width) * 0.5,
+            qr.top + 14.0,
+            if act == Action::ToggleLikeCurrent && liked {
+                m.palette().accent.rgb
+            } else {
+                WHITE
+            },
+            if active { 0.98 } else { 0.78 },
+        );
+        qx -= 4.0;
+    }
+
+    let title_w = (qx - x - 6.0).max(80.0);
+    c.clip(rect(x, top_y + cover_size + 12.0, title_w, 50.0 * scale));
     let title_t = c.layout_weight(&title, 22.0 * scale, 700, 65536.0)?;
     c.text(&title_t, x, top_y + cover_size + 46.0 * scale, 0.98);
+    c.pop();
+
     let sub = if album.is_empty() {
         artist
     } else {
         format!("{artist}  —  {album}")
     };
+    let sub_y = top_y + cover_size + 78.0 * scale;
+    c.clip(rect(x, sub_y - 16.0, width, 32.0));
     let sub_t = c.layout_weight(&sub, 15.0 * scale, 400, 65536.0)?;
-    c.text(&sub_t, x, top_y + cover_size + 78.0 * scale, 0.64);
+    if artist_id > 0 {
+        let art_r = rect(x, sub_y - 12.0, sub_t.width.min(width), 24.0);
+        m.hits.push(art_r, Action::OpenArtist(artist_id));
+        c.text(
+            &sub_t,
+            x,
+            sub_y,
+            if is_active(m, Action::OpenArtist(artist_id)) {
+                0.96
+            } else {
+                0.66
+            },
+        );
+    } else {
+        c.text(&sub_t, x, sub_y, 0.64);
+    }
     c.pop();
 
     // Progress bar + elapsed / quality badge / remaining
@@ -420,6 +612,7 @@ fn draw_apple_lyrics(c: &mut Canvas, m: &mut Model, lx: f32, h: f32, scale: f32)
     let row_start = (m.focus - (center_y / step) - 1.5).max(0.0) as usize;
     let shown = (h / step).ceil() as usize + 4;
     let do_blur = m.settings.lyric_blur
+        && !m.settings.power_saver
         && m.settings.motion != MotionLevel::Off
         && m.follow
         && m.settings.lyric_blur_level > 0.01;
