@@ -398,6 +398,12 @@ pub fn apply_page_arg(m: &mut Model, page: &str) {
             m.modal = Modal::Settings(SettingsTab::Playback);
             m.modal_scroll_y = f32::MAX;
         }
+        "settings-about" => {
+            m.now_playing = false;
+            m.np_progress = 0.0;
+            m.page = Page::Local;
+            m.modal = Modal::Settings(SettingsTab::About);
+        }
         "effects" => {
             m.now_playing = false;
             m.np_progress = 0.0;

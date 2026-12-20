@@ -27,6 +27,11 @@ mod window;
 mod window_winit;
 
 fn main() {
+    if std::env::args_os().any(|v| v == "--version" || v == "-V") {
+        println!("cloudy-desktop {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
     #[cfg(all(windows, not(feature = "soft-renderer")))]
     let res = window::run();
 

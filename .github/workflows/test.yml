@@ -27,7 +27,16 @@ jobs:
           cargo test -p cloudy-desktop --features soft-renderer --locked
       - name: Verify the standalone source package and portable binaries
         shell: pwsh
-        run: ./scripts/verify-standalone.ps1
+        run: |
+          $nsis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
+          if (!$nsis -and (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+            $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if ($nsis) {
+            ./scripts/verify-standalone.ps1 -MakeNsis $nsis
+          } else {
+            ./scripts/verify-standalone.ps1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: cloudy-rs-windows

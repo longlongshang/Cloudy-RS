@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "cloudy-desktop"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "cloudy-netease",
  "cloudy-playback",
@@ -443,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "cloudy-netease"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "aes",
  "cloudy-playback",
@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "cloudy-playback"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "cloudy-rs",
  "cpal",
@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "cloudy-rs"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "base64",
  "flate2",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "cloudy-storage"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "cloudy-playback",
  "cloudy-rs",

@@ -575,7 +575,8 @@ fn draw_settings_modal(
             )?;
         }
         SettingsTab::About => {
-            c.label_color("Cloudy-RS", cx, cy + 4.0, 24.0, 800, pal.text)?;
+            let heading = format!("Cloudy-RS  v{}", env!("CARGO_PKG_VERSION"));
+            c.label_color(&heading, cx, cy + 4.0, 24.0, 800, pal.text)?;
             c.label_color(
                 "纯 Rust 原生网易云音乐客户端（Windows + Linux）",
                 cx,

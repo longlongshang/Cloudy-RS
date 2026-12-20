@@ -11,7 +11,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${1:-$ROOT/build/packages}"
-VERSION="${CLOUDY_VERSION:-1.5.1}"
+CARGO_VERSION="$(sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
+VERSION="${CLOUDY_VERSION:-${CARGO_VERSION:-2.0.0}}"
 ARCH_UNAME="$(uname -m)"
 case "$ARCH_UNAME" in
   x86_64)  ARCH="amd64" ;;

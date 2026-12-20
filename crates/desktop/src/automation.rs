@@ -399,7 +399,7 @@ fn execute(m: &mut Model, req: AutomationRequest, isolated: bool) -> AutomationR
                 protocol: Some(AUTOMATION_PROTOCOL),
                 app: Some(AutomationApp {
                     name: "Cloudy-RS",
-                    version: "1.5.1",
+                    version: env!("CARGO_PKG_VERSION"),
                     pid: std::process::id(),
                     exe,
                     isolated,
@@ -633,6 +633,7 @@ mod tests {
         }
         let replies = client.join().expect("client thread");
         assert_eq!(replies[0]["protocol"], AUTOMATION_PROTOCOL);
+        assert_eq!(replies[0]["app"]["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(replies[0]["app"]["rust_core"], true);
         assert_eq!(replies[1]["state"]["page"], "downloads");
         assert_eq!(replies[5]["state"]["mini_mode"], true);

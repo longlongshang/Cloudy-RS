@@ -1,5 +1,16 @@
 # 更新日志
 
+## 2.0.0
+
+- **100% 纯 Rust 原生重写里程碑**：完全移除 Go / MyGo 遗留代码（`internal/`、`mcp/`、`go.mod`、`mygo.json` 等），独立构建与运行，不依赖 Go、MyGo 或 WebView
+- **双平台原生桌面客户端**：
+  - Windows：Direct2D + DirectWrite + Win32 原生渲染与系统托盘、全局媒体热键、可锁定穿透桌面悬浮歌词
+  - Linux：Wayland / X11 + `winit` + `softbuffer` + `tiny-skia` + `cosmic-text` 原生渲染，提供 `.deb` 与便携 `.tar.gz` 安装包
+- **音频引擎与智能转场（AutoMix）**：Symphonia 无损解码与渐进式 HTTP 流式缓存播放、ReplayGain 响度均衡、0.5×–2.0× 倍速、淡入、音频输出设备热切换、10 段 EQ 与空间音效；新增纯 Rust AutoMix 节拍/调性分析、4 种转场策略与 220 Hz 低频交叉淡入淡出
+- **系统媒体集成**：Windows SMTC、`ITaskbarList3` 任务栏播放进度条与主题自适应缩略图按钮；Linux `zbus` MPRIS2 媒体控制（含封面、进度与 Seeked 信号）；跨平台纯 Rust Discord Rich Presence
+- **业务与 AI 功能补齐**：音乐云盘 5 步流式上传（`lofty` 自动读取标签）、听歌识曲（纯 Rust `afp` 指纹 + 系统环回/麦克风采集）、本地播客 AI 字幕（动态加载 `sherpa-onnx` 驱动 Silero VAD + Qwen3-ASR）、纯 Rust 本地自动化协议服务（v4）
+- **统一版本号与升级支持**：全工作区、Windows EXE 资源与 NSIS 安装包、Linux `.deb` / `.tar.gz`、自动化协议及「设置 › 关于」页统一升级至 `2.0.0`，支持 `--version` / `-V` 参数查询版本号，平滑覆盖旧版 `0.1.0` / `1.5.1`
+
 ## 1.5.1
 
 - 独占模式来到 macOS：设置 › 播放 › 音质与声音 里的「独占模式」，默认关闭

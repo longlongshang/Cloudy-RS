@@ -19,6 +19,10 @@ fn main() -> Result<()> {
             println!("cloudy-playback --check FILE...\ncloudy-playback --play FILE...");
             Ok(())
         }
+        Some("--version") | Some("-V") => {
+            println!("cloudy-playback {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         _ => Err("use --check FILE... or --play FILE...".into()),
     }
 }
