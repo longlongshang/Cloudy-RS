@@ -28,14 +28,24 @@ jobs:
       - name: Verify the standalone source package and portable binaries
         shell: pwsh
         run: |
-          $nsis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
-          if (!$nsis -and (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
-            $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          $findNsis = {
+            $cmd = Get-Command makensis.exe -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            foreach ($p in @('C:\Program Files (x86)\NSIS\makensis.exe', 'C:\Program Files\NSIS\makensis.exe')) {
+              if (Test-Path -LiteralPath $p) { return $p }
+            }
+            return $null
           }
-          if ($nsis) {
-            ./scripts/verify-standalone.ps1 -MakeNsis $nsis
-          } else {
-            ./scripts/verify-standalone.ps1
+          $nsis = & $findNsis
+          if (!$nsis) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install nsis failed ($LASTEXITCODE)" }
+            $nsis = & $findNsis
+          }
+          if (!$nsis) { throw 'makensis.exe not found after installing NSIS' }
+          ./scripts/verify-standalone.ps1 -MakeNsis $nsis
+          if (!(Test-Path -LiteralPath 'build\verified\cloudy-rs-native-desktop-setup.exe')) {
+            throw 'Expected NSIS setup installer was not generated'
           }
       - uses: actions/upload-artifact@v4
         with:
