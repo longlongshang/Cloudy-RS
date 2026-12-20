@@ -13,7 +13,7 @@ use symphonia::core::{
     codecs::{CODEC_TYPE_NULL, Decoder, DecoderOptions},
     errors::Error,
     formats::{FormatOptions, FormatReader, SeekMode, SeekTo},
-    io::MediaSourceStream,
+    io::{MediaSource, MediaSourceStream},
     meta::MetadataOptions,
     probe::Hint,
     units::TimeBase,
@@ -28,7 +28,7 @@ pub struct Track {
 
 enum Source {
     Pcm {
-        file: File,
+        file: Box<dyn MediaSource>,
         fmt: Format,
         left: u64,
         raw: Vec<u8>,
@@ -53,8 +53,11 @@ fn frames_at(ts: u64, base: TimeBase, rate: u32) -> u64 {
 impl Track {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let mut file = File::open(path)?;
-        let size = file.metadata()?.len();
+        Self::from_source(path, Box::new(File::open(path)?))
+    }
+
+    pub(crate) fn from_source(path: &Path, mut file: Box<dyn MediaSource>) -> Result<Self> {
+        let size = file.byte_len().ok_or("unknown audio size")?;
         let mut head = vec![0; size.min(65536) as usize];
         file.read_exact(&mut head)?;
         if let Some(fmt) = Format::parse(&head, size) {
@@ -76,7 +79,7 @@ impl Track {
         if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
             hint.with_extension(ext);
         }
-        let source = MediaSourceStream::new(Box::new(file), Default::default());
+        let source = MediaSourceStream::new(file, Default::default());
         let reader = symphonia::default::get_probe()
             .format(
                 &hint,
@@ -235,7 +238,7 @@ mod tests {
             "vbr.mp3",
         ] {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../internal/player/testdata")
+                .join("../../tests/fixtures/player")
                 .join(name);
             let mut track = Track::open(path)?;
             let mut block = vec![];

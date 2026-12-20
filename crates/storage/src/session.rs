@@ -50,6 +50,7 @@ impl SavedTrack {
 #[serde(default)]
 pub struct SessionState {
     pub tracks: Vec<SavedTrack>,
+    pub order: Vec<usize>,
     pub index: usize,
     pub mode: String,
     pub position_ms: u64,

@@ -35,6 +35,18 @@ impl Timeline {
     }
     pub fn from_text(input: &str) -> Self {
         let text = input.trim().trim_start_matches('\u{feff}').trim();
+        if text.starts_with('<') && text.contains("<span") {
+            let t = Self::from_ttml(text);
+            if !t.0.is_empty() {
+                return t;
+            }
+        }
+        if text.contains("]<") && text.contains(",0>") {
+            let t = Self::from_krc(text);
+            if !t.0.is_empty() {
+                return t;
+            }
+        }
         if text.contains('(') {
             let rows = parse(text, true);
             if !rows.is_empty() {
@@ -90,7 +102,7 @@ impl Timeline {
             }
         }
         if !extra.is_empty() && !timed.is_empty() {
-            for (k, j) in matches.into_iter().zip(align(&rows, &timed)) {
+            for (k, j) in matches.into_iter().zip(align(&rows, &timed).pairs) {
                 if let (Some(k), Some(j)) = (k, j)
                     && rows[j].translation.is_empty()
                 {
@@ -106,6 +118,41 @@ impl Timeline {
             }
         }
         Self(rows)
+    }
+
+    /// Carry translations and romanizations across recordings of the same
+    /// verse. Reject a remote transcript with fewer than a third of the
+    /// original words matched, as in Cloudy's Agrees and KeepTranslations.
+    pub fn with_reference(mut self, reference: &Self) -> Option<Self> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let alignment = align(&self.0, &reference.0);
+        if alignment.worded >= 6 && alignment.matched * 3 < alignment.worded {
+            return None;
+        }
+        let replace = reference.0.iter().any(|l| !l.translation.is_empty());
+        if replace {
+            for row in &mut self.0 {
+                row.translation.clear();
+            }
+        }
+        for (src, dst) in reference.0.iter().zip(alignment.pairs) {
+            let Some(j) = dst else {
+                continue;
+            };
+            if replace {
+                self.0[j].translation.clone_from(&src.translation);
+            }
+            if self.0[j].roman.is_empty() {
+                self.0[j].roman.clone_from(&src.roman);
+            }
+        }
+        Some(self)
+    }
+
+    pub fn wants_words(&self) -> bool {
+        !self.0.is_empty() && !self.plain() && !self.0.iter().any(|l| l.timed)
     }
 }
 
@@ -137,7 +184,12 @@ fn key(line: &Line) -> String {
 
 // Estimate upload offsets from unique verses. Match by words first, then by
 // shifted time, reserving a destination at most once even in a repeated chorus.
-fn align(to: &[Line], from: &[Line]) -> Vec<Option<usize>> {
+struct Alignment {
+    pairs: Vec<Option<usize>>,
+    matched: usize,
+    worded: usize,
+}
+fn align(to: &[Line], from: &[Line]) -> Alignment {
     let mut targets = HashMap::<String, Vec<usize>>::new();
     for (i, line) in to.iter().enumerate() {
         targets.entry(key(line)).or_default().push(i);
@@ -160,6 +212,7 @@ fn align(to: &[Line], from: &[Line]) -> Vec<Option<usize>> {
     gaps.sort_unstable();
     let offset = gaps.get(gaps.len() / 2).copied().unwrap_or_default();
     let mut pair = vec![None; from.len()];
+    let mut matched = 0;
     let mut taken = vec![false; to.len()];
     for same in [true, false] {
         for (i, s) in source.iter().enumerate() {
@@ -181,10 +234,15 @@ fn align(to: &[Line], from: &[Line]) -> Vec<Option<usize>> {
             {
                 taken[j] = true;
                 pair[i] = Some(j);
+                matched += usize::from(same);
             }
         }
     }
-    pair
+    Alignment {
+        pairs: pair,
+        matched,
+        worded: source.iter().filter(|s| !s.is_empty()).count(),
+    }
 }
 
 fn parse(text: &str, timed: bool) -> Vec<Line> {

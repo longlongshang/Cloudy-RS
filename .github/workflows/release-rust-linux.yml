@@ -40,16 +40,20 @@ jobs:
           ./scripts/package-linux.sh build/packages
       - name: Headless Playback & Offscreen UI Smoke Check
         run: |
-          ./target/release/cloudy-playback --check internal/player/testdata/{seek.flac,seek.mp3,sine.m4a,sine-alac.m4a,vbr.mp3}
-          ./target/release/cloudy-desktop --capture /tmp/linux-nowplaying.png --size 1160x740 --page nowplaying --at 1.5 internal/local/testdata/tagged.m4a
-          ./target/release/cloudy-desktop --capture /tmp/linux-ripple.png --size 1160x740 --page ripple --at 1.5 internal/local/testdata/tagged.m4a
-          ./target/release/cloudy-desktop --capture /tmp/linux-comments.png --size 1160x740 --page comments --at 1.5 internal/local/testdata/tagged.m4a
-          ./target/release/cloudy-desktop --capture /tmp/linux-downloads.png --size 1160x740 --page downloads --theme light internal/local/testdata/tagged.m4a
-          ./target/release/cloudy-desktop --capture /tmp/linux-mini.png --size 360x112 --page mini --at 1.5 internal/local/testdata/tagged.m4a
+          ./target/release/cloudy-playback --check tests/fixtures/player/{seek.flac,seek.mp3,sine.m4a,sine-alac.m4a,vbr.mp3}
+          ./target/release/cloudy-desktop --capture /tmp/linux-nowplaying.png --size 1160x740 --page nowplaying --at 1.5 tests/fixtures/local/tagged.m4a
+          ./target/release/cloudy-desktop --capture /tmp/linux-ripple.png --size 1160x740 --page ripple --at 1.5 tests/fixtures/local/tagged.m4a
+          ./target/release/cloudy-desktop --capture /tmp/linux-comments.png --size 1160x740 --page comments --at 1.5 tests/fixtures/local/tagged.m4a
+          ./target/release/cloudy-desktop --capture /tmp/linux-downloads.png --size 1160x740 --page downloads --theme light tests/fixtures/local/tagged.m4a
+          ./target/release/cloudy-desktop --capture /tmp/linux-recognize.png --size 1160x740 --page recognize --at 1.5 tests/fixtures/local/tagged.m4a
+          ./target/release/cloudy-desktop --capture /tmp/linux-cloud.png --size 1160x740 --page cloud --at 1.5 tests/fixtures/local/tagged.m4a
+          ./target/release/cloudy-desktop --capture /tmp/linux-mini.png --size 360x112 --page mini --at 1.5 tests/fixtures/local/tagged.m4a
           test -s /tmp/linux-nowplaying.png
           test -s /tmp/linux-ripple.png
           test -s /tmp/linux-comments.png
           test -s /tmp/linux-downloads.png
+          test -s /tmp/linux-recognize.png
+          test -s /tmp/linux-cloud.png
           test -s /tmp/linux-mini.png
       - uses: actions/upload-artifact@v4
         with:

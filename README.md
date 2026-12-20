@@ -1,23 +1,37 @@
 # Cloudy-RS
 
-Cloudy 的渐进式 Rust 移植，基线为歌词版 `feat/apple-music-lyrics` 的 `8d7ff7e`。当前可运行版本面向 Windows x64。播放器、页面、设置、桌面歌词、迷你窗口和系统集成继续使用现有 Go / MyGo 实现。原版的逐字高亮、弹簧滚动、景深和玻璃效果沿用同一套绘制代码。
+Cloudy 歌词版（基线为 `feat/apple-music-lyrics` 的 `8d7ff7e`）的 **100% 纯 Rust 原生重写版**，支持 **Windows** 与 **Linux**。整个仓库已完全移除 Go 与 MyGo 遗留代码，所有音频引擎、歌词、网络、识别、系统集成、自动化协议与原生桌面界面均由 Rust 独立实现。
 
-## 纯 Rust 独立桌面版（Windows & Linux）
+## 跨平台构建与运行
 
-独立窗口 `cloudy-desktop` 与命令行播放器 `cloudy-playback` 完全不依赖 Go、MyGo、`cloudy_core.dll` 或原项目目录，原生支持 **Windows (Direct2D / Win32)** 与 **Linux (Wayland / X11 + tiny-skia + cosmic-text)**。
+独立桌面程序 `cloudy-desktop` 与命令行播放器 `cloudy-playback` 不依赖 Go、MyGo、WebView 或原项目目录，原生支持 **Windows (Direct2D / DirectWrite / Win32)** 与 **Linux (Wayland / X11 + tiny-skia + cosmic-text)**。
 
-### Windows 构建与运行
+### Windows（Direct2D / Win32）
 
 需要稳定版 Rust MSVC、Visual Studio C++ 工具和 Windows SDK：
 
 ```powershell
 cargo build --release --locked -p cloudy-desktop -p cloudy-playback
 .\target\release\cloudy-desktop.exe
+
+# 打包便携版 ZIP（可选传入 -MakeNsis 生成 NSIS 安装包）
+.\scripts\package-native-windows.ps1 -Revision r6
+
+# 无 Go/MyGo 独立源码归档与端到端构建验证
+.\scripts\verify-standalone.ps1
 ```
 
-### Linux 构建、运行与打包（Wayland / X11）
+打开音频文件时，播放器会读取同目录下同名的 TTML、KRC、YRC 或 LRC 歌词（含 `.tlyric.lrc` 与 `.roman.lrc`）。在线歌曲缺少逐字时间时，默认尝试其他来源，可在「设置 → 歌词与播放 → 其他来源逐字歌词」关闭。播放队列会保留随机顺序与播放位置，重新打开时保持暂停。
 
-支持 Debian / Ubuntu / Fedora / Arch 等主流发行版，原生适配 Wayland 与 X11，音频通过 CPAL 走 PipeWire / PulseAudio / ALSA，配置与缓存遵循 XDG 规范（`~/.config/cloudy-rs`、`~/.cache/cloudy-rs`）：
+Windows 集成系统媒体会话（SMTC：曲名、封面、进度、切歌、定位）、任务栏播放进度条（`ITaskbarList3`）与主题自适应缩略图控制按钮（上一首 / 播放暂停 / 下一首 / 红心）、系统托盘与全局媒体键。使用 `--isolated` 可在隔离配置中静音调试，不注册托盘、全局媒体键和系统媒体会话：
+
+```powershell
+.\target\release\cloudy-desktop.exe --isolated --page nowplaying --size 1050x700 --at 1.75 --capture preview.bmp tests\fixtures\local\tagged.m4a
+```
+
+### Linux（Wayland / X11）
+
+支持 Debian / Ubuntu / Fedora / Arch 等主流发行版，原生适配 Wayland 与 X11，音频通过 CPAL 走 PipeWire / PulseAudio / ALSA，系统媒体控制通过 D-Bus 实现 **MPRIS2**（`org.mpris.MediaPlayer2.cloudy_rs`），配置与缓存遵循 XDG 规范（`~/.config/cloudy-rs`、`~/.cache/cloudy-rs`）：
 
 ```bash
 # Debian / Ubuntu 安装音频开发库（Fedora 为 alsa-lib-devel，Arch 为 alsa-lib）
@@ -34,83 +48,45 @@ cargo build --release --locked -p cloudy-desktop -p cloudy-playback
 Linux 上也可无界面（无需 `$DISPLAY` / `$WAYLAND_DISPLAY`）执行离屏 PNG/BMP 截图验收：
 
 ```bash
-./target/release/cloudy-desktop --capture preview.png --size 1160x740 --page nowplaying --at 1.5 internal/local/testdata/tagged.m4a
+./target/release/cloudy-desktop --capture preview.png --size 1160x740 --page nowplaying --at 1.5 tests/fixtures/local/tagged.m4a
 ```
 
-> 仓库已附带 GitHub Actions 工作流 [.github/workflows/release-rust-linux.yml](.github/workflows/release-rust-linux.yml)，推送或手动触发后可在 `ubuntu-latest` 自动构建并导出 Linux `.tar.gz` 与 `.deb` 产物。
+> 仓库附带双平台 GitHub Actions 工作流：[.github/workflows/test.yml](.github/workflows/test.yml)（Windows 独立源码验证与便携包）与 [.github/workflows/release-rust-linux.yml](.github/workflows/release-rust-linux.yml)（Ubuntu 自动测试、离屏渲染冒烟检查，并导出 Linux `.tar.gz` 与 `.deb` 产物）。
 
-**已实现的纯 Rust 模块与功能：**
+## 纯 Rust 模块架构与已实现功能
 
-- **网络与账号 (`crates/netease`)**：纯 Rust EAPI AES-128-ECB 加密、网易云扫码登录（二维码渲染与状态轮询）、发现推荐歌单与排行榜、每日推荐、私人 FM（默认/熟悉/探索模式与不喜欢移出）、红心喜欢与听歌打卡（scrobble）、歌手详情（热门单曲与专辑）、单曲/歌手/歌单/专辑/播客五类搜索、歌单与专辑详情、播客电台与节目列表、音乐云盘列表与删除、歌曲/节目热门与最新评论及点赞、在线音质选择与流地址解析、LRC/YRC/翻译/音译歌词拉取、本地磁盘音频与封面缓存、带进度回调的离线歌曲+封面+歌词批量下载。
-- **配置与本地曲库 (`crates/storage`)**：独立 `Cloudy-RS` 隔离数据目录（Windows `%APPDATA%\Cloudy-RS` / Linux XDG `~/.config/cloudy-rs`）、原子 JSON 写入、设置持久化、持久化离线下载队列（断点恢复与失败重试）、播放队列与历史记录恢复、多文件夹本地音乐递归扫描与增量标签索引。
-- **音频引擎 (`crates/playback` + `cloudy_core`)**：Symphonia 无损解码（MP3/FLAC/M4A/AAC/ALAC/WAV/AIFF/OGG）、精确跳转、重采样、音频输出设备枚举与实时热切换、ReplayGain 响度均衡（防削波）、0.5×–2.0× 播放倍速、切歌平滑淡入、9 种预设与 10 段均衡器/混响/8D/360° 空间音效实时切换、48 段双声道实时 FFT 频谱与响度分析。
-- **原生跨平台界面与系统集成 (`crates/desktop`)**：Windows 使用 Direct2D + DirectWrite，Linux 使用纯 Rust `winit` + `softbuffer` + `tiny-skia` + `cosmic-text`（含三遍可分离高斯景深模糊与系统/内嵌中文字体自动回退）；共同提供浅色/深色/跟随系统主题、主题色与封面取色、发现页 4 卡交互日历卡组、私人 FM / 歌手 / 播客 / 云盘 / 下载管理 / 本地 / 最近多页壳、悬浮播放栏、正在播放页（5 种动态背景：丝绸/烟雾/波纹/隐现/静态 + 省电模式、Apple Music 交错弹簧歌词、景深模糊、焦点缩放、逐字高亮与柔光、律动/分析/队列页签）、右侧评论抽屉与播放队列抽屉、可置顶 360×112 迷你播放器模式、跨平台纯 Rust Discord Rich Presence（Windows Named Pipe / Linux Unix Socket）、设置与音效弹窗、文件/文件夹拖放、快捷键与可锁定穿透的桌面悬浮歌词窗口（Windows 另含系统托盘与全局媒体热键；Linux 文件/目录对话框支持 `zenity`/`kdialog`，剪贴板支持 `wl-paste`/`xclip`/`xsel`）。
+| Crate / 模块 | 职责与核心能力 |
+| --- | --- |
+| `cloudy_core` (`src/`) | 纯 Rust LRC/YRC/KRC/TTML 逐字歌词解析与多源融合、1024/4096 点 FFT 频谱分析、WAV/RF64/AIFF 无损解码、10 段 EQ/混响/8D/360° 空间 DSP 音效、网易云音频指纹引擎 `afp`（8 kHz 重采样 + 2048 点 Hamming FFT 峰值提取 + zlib 封包） |
+| `crates/netease` | 纯 Rust EAPI AES-128-ECB 加密、扫码登录、发现推荐与排行榜、日推、私人 FM、红心与打卡、歌手/专辑/歌单/播客/5 类搜索、评论与点赞、**音乐云盘 5 步流式上传**（`lofty` 自动读取标签）与删除、**听歌识曲**（AES-ECB 音频指纹匹配 + 断点续播定位）、磁盘音频/封面缓存与断点续传离线下载 |
+| `crates/storage` | 独立 `Cloudy-RS` 隔离目录（Windows `%APPDATA%\Cloudy-RS` / Linux XDG `~/.config/cloudy-rs`）、原子 JSON 写入、设置/下载队列/播放会话持久化、多文件夹本地音乐扫描与增量索引 |
+| `crates/playback` | Symphonia 无损解码（MP3/FLAC/M4A/AAC/ALAC/WAV/AIFF/OGG）与渐进式 HTTP 流式缓存播放、精确跳转、重采样、音频设备热切换、ReplayGain 响度均衡、0.5×–2.0× 倍速、淡入、**AutoMix 智能转场引擎**（节拍网格 + Krumhansl-Schmuckler 调性 + 4 种策略 + 220 Hz 低频交叉淡入淡出）、`cpal` 系统音频环回 / 麦克风录音采集、零外部依赖动态加载 `sherpa-onnx`（Silero VAD + Qwen3-ASR 本地播客字幕转写） |
+| `crates/desktop` | Windows Direct2D/DirectWrite 与 Linux `winit`+`softbuffer`+`tiny-skia`+`cosmic-text` 双渲染后端；浅色/深色/跟随系统主题、主题色与封面取色、发现页 4 卡交互日历卡组、私人 FM / 歌手 / 播客 / 云盘 / 下载 / 本地 / 最近页面、正在播放页（5 种动态背景 + Apple Music 交错弹簧歌词/景深模糊/焦点缩放/逐字柔光 + 律动/分析/队列/本地 AI 字幕）、评论与队列抽屉、听歌识曲弹窗、360×112 迷你播放器、可穿透桌面悬浮歌词、**Windows SMTC & 任务栏进度/缩略图按钮**、**Linux MPRIS2**、纯 Rust Discord Rich Presence、**纯 Rust 本地自动化协议服务**（`automationProtocol = 4`，Windows/Unix Domain Socket） |
 
 快捷键：空格暂停/继续，左右键切歌，上下键调音量，M 静音，F11 全屏，Esc 关闭弹窗或返回。
 
-尚未迁入纯 Rust 独立版的少量扩展功能（智能转场 AutoMix、本地 Qwen3-ASR 播客字幕、听歌识曲、云盘音频上传、SMTC/MPRIS 系统媒体中心、液态玻璃 WGSL 着色器、MCP 自动化与自动更新）仍由下面的兼容版提供。打包时请区分 `cloudy-desktop` 和 `Cloudy-RS.exe`。
-
-## 兼容版构建和启动
-
-需要 Windows x64、稳定版 Rust MSVC、Visual Studio C++ 工具、Windows SDK 和符合 [go.mod](go.mod) 版本要求的 Go。在项目根目录运行以下命令。
+## 命令行播放与校验
 
 ```powershell
-cargo run --release --locked -- --build-only
-.\build\windows-amd64\Cloudy-RS.exe
-```
-
-也可执行 `cargo run --release --locked` 完成构建后直接启动。日常运行双击 `build\windows-amd64\Cloudy-RS.exe` 即可。同一目录中的 `cloudy_core.dll`、`fonts` 和 `icon.png` 应一并保留。要另存便携版和安装包，可用 `.\scripts\package-windows.ps1 -OutputDir .\build\packages`，输出目录中已有的同名文件不会被覆盖。
-
-Cloudy-RS 使用独立的应用标识、配置、登录信息和自动化连接。首次运行需要重新登录。当前没有独立的更新源，为防止原版安装包覆盖此版本，已停用原版更新检查。应用显示的 1.5.1 是所用 Cloudy 基线版本。
-
-## Rust 已接入的功能
-
-| 功能 | Rust 源码 | 与现有界面的连接 |
-| --- | --- | --- |
-| LRC 时间戳和网易云 YRC 逐字时间 | [lyrics.rs](src/lyrics.rs) | [歌词转换](internal/lyrics/native.go) 一次传入整份歌词，原有翻译、音译、时间排序和绘制逻辑继续使用解析结果 |
-| 频谱、调性与智能转场中的 1024 和 4096 点 FFT | [spectrum.rs](src/spectrum.rs) | [播放分析](internal/player/analysis.go)、[音频流](internal/player/stream.go)、[转场](internal/automix/beats.go) 共用同一个入口 |
-| WAV、RF64、AIFF 和 AIFC 头解析及 PCM 解码 | [pcm.rs](src/audio/pcm.rs) | [流式读取](internal/player/pcm_native.go) 使用已有缓冲区读取头信息，按块解码为双声道 |
-| 均衡器、人声、低高音、空间音效、混响和响度压缩 | [effects.rs](src/audio/effects.rs) | [播放器](internal/player/effects.go) 为各解码流保留独立状态，支持跳转清理和两秒渐变 |
-
-[程序边界](src/lib.rs) 使用带版本的 C 函数和调用方提供的缓冲区。Windows x64 从程序所在目录加载动态库。缺库、接口不兼容、输入不支持或使用其他平台时，相关计算可回退到 Go。直接 `go build` 不会构建或打包 Rust 库。
-
-## 独立 Rust 播放模块
-
-[cloudy-playback](crates/playback) 可以单独编译，不依赖 Go、MyGo 或外部 cloudy_core.dll。它提供本地队列、解码、音效处理、重采样和系统默认音频设备输出。现有桌面版仍由 Go 控制播放队列和设备。
-
-```powershell
-cargo build --release --locked -p cloudy-playback
-.\target\release\cloudy-playback.exe --check internal\player\testdata\seek.flac internal\player\testdata\sine.m4a
-```
-
-`--check` 使用静音输出验证整个队列。将其换成 `--play` 可通过默认设备播放，初始音量为 50%。输入命令后回车即可控制播放。用 `p` 暂停或继续，`n` 和 `b` 切歌，`s 12.5` 定位到 12.5 秒，`v 30` 调至 30%，`m` 切换播放模式，`q` 退出。
-
-## 校验
-
-在 PowerShell 执行。测试通过绝对路径加载动态库，库缺失时会报告错误。对照测试逐项比较原版的歌词文本、顺序、时间及频谱复数结果。
-
-```powershell
+# 代码格式、零警告 Clippy 与全工作区单元测试
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy -p cloudy-desktop --features soft-renderer --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo build --release --locked --lib
-$dll = (Resolve-Path -LiteralPath 'target/release/cloudy_core.dll').Path
-$native = "-X 'netease-music-mygo/internal/rustcore.linkedLibrary=$dll'"
-go vet ./internal/...
-go test -count=1 -ldflags $native ./internal/rustcore ./internal/lyrics ./internal/player ./internal/automix
-go test -ldflags $native ./internal/lyrics ./internal/rustcore -run '^$' -bench 'BenchmarkLyricsParsers|BenchmarkSpectrumFFT' -benchmem -benchtime=400ms -count=3
+cargo test -p cloudy-desktop --features soft-renderer --locked
+
+# 命令行无头音频解码校验（将 --check 改为 --play 可直接播放）
+cargo build --release --locked -p cloudy-playback
+.\target\release\cloudy-playback.exe --check tests\fixtures\player\seek.flac tests\fixtures\player\sine.m4a
 ```
 
-如需验证窗口、播放和鼠标键盘交互，先完成上面的桌面构建，再运行以下命令。测试使用独立、静音、未登录的配置，并检查 Rust 库是否加载。专辑页面测试需要联网。
+`cloudy-playback --play` 支持交互命令：`p` 暂停/继续，`n`/`b` 切歌，`s 12.5` 定位到 12.5 秒，`v 30` 调音量至 30%，`m` 切换播放模式，`q` 退出。
 
-```powershell
-go -C mcp build -o ../build/cloudy-dev-mcp.exe .
-node mcp/verify-live.mjs .\build\cloudy-dev-mcp.exe
-```
+`Cloudy-RS` 使用独立的应用标识、配置与自动化套接字（默认 `%TEMP%\cloudy-rs-automation.sock` / `/tmp/cloudy-rs-automation.sock`，可用 `CLOUDY_AUTOMATION_SOCKET` 覆盖），不会读取或修改原 Go 版 Cloudy 的登录态与数据。
 
 ## 原项目说明
 
-下方保留原版的功能介绍、截图、构建和发布说明。下方的下载与更新链接指向原项目，Cloudy-RS 的本地构建方式见本页开头。
+下方保留上游原版 Cloudy（Go / MyGo）的功能介绍与致谢信息作为设计参考；下方的下载与更新链接指向原项目，Cloudy-RS 的构建方式见本页开头。
 
 <div align="center">
 

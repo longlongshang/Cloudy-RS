@@ -1,13 +1,16 @@
 //! Main Win32 application window, system tray icon, global media hotkeys,
 //! drag-and-drop file loading, folder/file pickers, and isolated offscreen captures.
 use crate::{
+    automation::AutomationServer,
     canvas::Canvas,
     cli::{LaunchOptions, apply_page_arg},
     desktop_lyrics::DesktopLyrics,
+    media::MediaSnapshot,
+    media_win::WindowsTaskbar,
     model::{Action, Modal, Model},
     view,
 };
-use cloudy_playback::{Player, Result};
+use cloudy_playback::Result;
 use std::{
     cell::RefCell,
     ffi::OsString,
@@ -24,6 +27,7 @@ use windows::{
             DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard},
             LibraryLoader::GetModuleHandleW,
             Memory::{GlobalLock, GlobalUnlock},
+            WinRT::{RO_INIT_SINGLETHREADED, RoInitialize, RoUninitialize},
         },
         UI::{
             Controls::Dialogs::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*,
@@ -34,6 +38,11 @@ use windows::{
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
+#[cfg(test)]
+#[path = "window_input_tests.rs"]
+mod input_tests;
+#[path = "media_controls.rs"]
+mod media_controls;
 const TRAY_ID: u32 = 1;
 const CMD_SHOW: usize = 1001;
 const CMD_PLAY: usize = 1002;
@@ -56,6 +65,9 @@ struct Window {
     saved_placement: Option<(WINDOW_STYLE, RECT)>,
     saved_mini_rect: Option<RECT>,
     tray_added: bool,
+    media: Option<media_controls::Controls>,
+    taskbar: Option<WindowsTaskbar>,
+    automation: Option<AutomationServer>,
 }
 
 thread_local! {
@@ -169,29 +181,23 @@ fn read_drop_files(hdrop: HDROP) -> Vec<PathBuf> {
 pub fn run() -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        RoInitialize(RO_INIT_SINGLETHREADED)?;
     }
     let result = start();
     WINDOW.with_borrow_mut(|w| {
         w.take();
     });
     unsafe {
-        CoUninitialize();
+        RoUninitialize();
     }
     result
 }
 
 fn start() -> Result<()> {
     let opts = LaunchOptions::parse()?;
-    let offline = opts.capture.is_some();
     let dirs = opts.dirs();
     let size = opts.size;
-
-    let player = if offline {
-        Player::offline(48000)?.0
-    } else {
-        Player::open()?
-    };
+    let (player, offline) = opts.open_player(&dirs)?;
 
     let mut model = Model::new(
         dirs,
@@ -233,6 +239,9 @@ fn start() -> Result<()> {
             saved_placement: None,
             saved_mini_rect: None,
             tray_added: false,
+            media: None,
+            taskbar: None,
+            automation: AutomationServer::start(opts.isolated),
         });
     });
 
@@ -244,7 +253,7 @@ fn start() -> Result<()> {
             lpszClassName: class,
             lpfnWndProc: Some(procedure),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+            hIcon: application_icon(),
             style: CS_HREDRAW | CS_VREDRAW,
             ..Default::default()
         };
@@ -278,30 +287,38 @@ fn start() -> Result<()> {
 
         // Enable drag-and-drop, tray icon, and global media keys
         DragAcceptFiles(hwnd, true);
-        let _ = RegisterHotKey(
-            hwnd,
-            HK_PLAY,
-            HOT_KEY_MODIFIERS(0),
-            VK_MEDIA_PLAY_PAUSE.0 as u32,
-        );
-        let _ = RegisterHotKey(
-            hwnd,
-            HK_NEXT,
-            HOT_KEY_MODIFIERS(0),
-            VK_MEDIA_NEXT_TRACK.0 as u32,
-        );
-        let _ = RegisterHotKey(
-            hwnd,
-            HK_PREV,
-            HOT_KEY_MODIFIERS(0),
-            VK_MEDIA_PREV_TRACK.0 as u32,
-        );
-
-        WINDOW.with_borrow_mut(|slot| {
-            if let Some(win) = slot.as_mut() {
-                win.tray_added = add_tray_icon(hwnd);
+        if !opts.isolated {
+            let media = media_controls::Controls::new(hwnd).ok();
+            // Registering the same keys twice would skip two tracks on one press.
+            if media.is_none() {
+                let _ = RegisterHotKey(
+                    hwnd,
+                    HK_PLAY,
+                    HOT_KEY_MODIFIERS(0),
+                    VK_MEDIA_PLAY_PAUSE.0 as u32,
+                );
+                let _ = RegisterHotKey(
+                    hwnd,
+                    HK_NEXT,
+                    HOT_KEY_MODIFIERS(0),
+                    VK_MEDIA_NEXT_TRACK.0 as u32,
+                );
+                let _ = RegisterHotKey(
+                    hwnd,
+                    HK_PREV,
+                    HOT_KEY_MODIFIERS(0),
+                    VK_MEDIA_PREV_TRACK.0 as u32,
+                );
             }
-        });
+
+            WINDOW.with_borrow_mut(|slot| {
+                if let Some(win) = slot.as_mut() {
+                    win.media = media;
+                    win.taskbar = Some(WindowsTaskbar::new(hwnd));
+                    win.tray_added = add_tray_icon(hwnd);
+                }
+            });
+        }
 
         if SetTimer(hwnd, 1, 16, None) == 0 {
             return Err(windows::core::Error::from_win32().into());
@@ -325,6 +342,16 @@ fn start() -> Result<()> {
         .map_or(Ok(()), |e| Err(e.into()))
 }
 
+fn application_icon() -> HICON {
+    unsafe {
+        // Resource ID 1 is the app icon linked by build.rs.
+        GetModuleHandleW(None)
+            .and_then(|module| LoadIconW(HINSTANCE(module.0), windows::core::PCWSTR(1usize as _)))
+            .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+            .unwrap_or_default()
+    }
+}
+
 fn add_tray_icon(hwnd: HWND) -> bool {
     unsafe {
         let mut tip = [0u16; 128];
@@ -337,7 +364,7 @@ fn add_tray_icon(hwnd: HWND) -> bool {
             uID: TRAY_ID,
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage: WM_TRAY,
-            hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+            hIcon: application_icon(),
             szTip: tip,
             ..Default::default()
         };
@@ -408,6 +435,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                     remove_tray_icon(hwnd);
                 }
                 win.desktop_lyrics.hide();
+                win.media.take();
             }
         });
         unsafe {
@@ -570,6 +598,13 @@ impl Window {
                 self.model.add_local_files(picked);
             }
         }
+        if self.model.request_upload_cloud {
+            self.model.request_upload_cloud = false;
+            let picked = pick_files();
+            if !picked.is_empty() {
+                self.model.upload_cloud_files(picked);
+            }
+        }
         if self.model.request_toggle_fullscreen {
             self.model.request_toggle_fullscreen = false;
             self.toggle_fullscreen(hwnd);
@@ -577,6 +612,13 @@ impl Window {
         if self.model.request_toggle_mini {
             self.model.request_toggle_mini = false;
             self.sync_mini_window(hwnd);
+        }
+        if self.model.request_raise {
+            self.model.request_raise = false;
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(hwnd);
+            }
         }
         if self.model.request_quit {
             self.model.request_quit = false;
@@ -588,6 +630,15 @@ impl Window {
 
     fn handle(&mut self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Result<bool> {
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(1) as f32;
+        if let Some(tb) = self.taskbar.as_mut()
+            && msg != 0
+            && msg == tb.taskbar_created_msg()
+        {
+            tb.on_taskbar_created();
+            let snap = MediaSnapshot::from_model(&self.model);
+            tb.sync(&snap);
+            return Ok(true);
+        }
         match msg {
             WM_CLOSE => {
                 if self.model.settings.close_to_tray && self.tray_added {
@@ -616,6 +667,13 @@ impl Window {
                 return Ok(true);
             }
             WM_COMMAND => {
+                if self
+                    .taskbar
+                    .as_ref()
+                    .is_some_and(|tb| tb.handle_wm_command(w.0))
+                {
+                    return Ok(true);
+                }
                 let cmd = w.0 & 0xffff;
                 match cmd {
                     CMD_SHOW => unsafe {
@@ -667,7 +725,21 @@ impl Window {
                 let now = Instant::now();
                 let dt = now.duration_since(self.tick).as_secs_f32();
                 self.tick = now;
-                let changed = self.model.tick(dt)?;
+                let mut changed = self.model.tick(dt)?;
+                if let Some(media) = &mut self.media {
+                    changed |= media.sync(&mut self.model);
+                }
+                if let Some(tb) = &mut self.taskbar {
+                    for cmd in tb.poll_commands() {
+                        self.model.apply_media_command(cmd);
+                        changed = true;
+                    }
+                    let snap = MediaSnapshot::from_model(&self.model);
+                    tb.sync(&snap);
+                }
+                if let Some(auto) = &self.automation {
+                    changed |= auto.poll(&mut self.model);
+                }
                 self.desktop_lyrics.sync(&self.model);
                 self.process_pending_requests(hwnd);
                 if !changed {

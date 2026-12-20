@@ -1,6 +1,7 @@
 //! Main-thread application state, unified local/online playback queue,
 //! Apple Music staggered lyric physics, persistent download manager,
 //! Discord Rich Presence, and background worker dispatch.
+mod session;
 use crate::{
     art::{self, CoverPalette, SIDE, THUMB_SIDE},
     canvas::{Rect, contains},
@@ -10,10 +11,16 @@ use crate::{
 use cloudy_core::lyrics::Timeline;
 use cloudy_netease::{
     AlbumProfile, ArtistProfile, CloudDrive, CommentsPage, NeteaseClient, Playlist, Podcast,
-    Profile, Program, QrStatus, SearchResult, SearchType, Track,
-    cache::{download_track_with_assets, fetch_cached_cover, resolve_and_cache_audio},
+    Profile, Program, QrStatus, RecognizedSong, SearchResult, SearchType, Track,
+    cache::{
+        download_track_with_assets, fetch_cached_cover, resolve_and_cache_audio, stream_audio,
+    },
 };
-use cloudy_playback::{AnalysisSnapshot, Metadata, Player, Result, State, queue::Mode};
+use cloudy_playback::{
+    AnalysisSnapshot, CaptureSource, LiveCapture, Metadata, Player, Result, State,
+    queue::{Mode, Queue},
+    speech,
+};
 use cloudy_storage::{
     AppDirs,
     download::{DownloadQueue, DownloadStatus},
@@ -72,6 +79,7 @@ pub enum Modal {
     Login,
     QueueDrawer,
     Comments,
+    Recognize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +134,7 @@ pub enum Action {
     ToggleTrans,
     ToggleRoman,
     ToggleLyricBlur,
+    ToggleMoreWords,
     ToggleDesktopLyrics,
     ToggleDesktopLyricsLock,
     // Queue & Local & Recent
@@ -159,9 +168,16 @@ pub enum Action {
     FmTrash,
     // Cloud Drive
     RefreshCloud,
+    UploadCloudFiles,
     PlayCloudIndex(usize),
     PlayAllCloud,
     DeleteCloudTrack(i64),
+    // Song Recognition & Local Captions
+    StartRecognize,
+    StopRecognize,
+    SetRecognizeMic(bool),
+    PlayRecognized(usize),
+    ToggleCaptions,
     // Podcasts
     OpenPodcast(i64),
     PlayPodcastEpisode(usize),
@@ -181,12 +197,14 @@ pub enum Action {
     ToggleAccentCover,
     SetQuality(AudioQuality),
     ToggleNormalizeLoudness,
+    ToggleAutoMix,
     CycleSpeed,
     CycleFade,
     CycleAudioDevice,
     ToggleDiscordRpc,
     ToggleLyricGlow,
     ToggleCloseToTray,
+    ToggleTaskbarProgress,
     RemoveLocalFolder(usize),
     ClearCache,
     OpenFiles,
@@ -221,6 +239,24 @@ impl HitMap {
     pub fn push(&mut self, rect: Rect, action: Action) {
         self.zones.push(HitZone { rect, action });
     }
+    /// The drawing clip also bounds input. Previously a scrolled-off switch
+    /// could accept clicks in the modal header or outside the window.
+    pub fn clip_since(&mut self, first: usize, clip: Rect) {
+        let mut keep = first;
+        for i in first..self.zones.len() {
+            let mut zone = self.zones[i];
+            let r = &mut zone.rect;
+            r.left = r.left.max(clip.left);
+            r.top = r.top.max(clip.top);
+            r.right = r.right.min(clip.right);
+            r.bottom = r.bottom.min(clip.bottom);
+            if r.left < r.right && r.top < r.bottom {
+                self.zones[keep] = zone;
+                keep += 1;
+            }
+        }
+        self.zones.truncate(keep);
+    }
     pub fn hit(&self, x: f32, y: f32) -> Option<(Action, Rect)> {
         self.zones
             .iter()
@@ -242,10 +278,21 @@ pub enum WorkerMsg {
     OnlineTrackReady {
         gen_id: u64,
         audio_path: PathBuf,
+        stream: Option<cloudy_playback::stream::Stream>,
         quality_label: String,
         gain_db: f64,
         peak: f64,
+    },
+    OnlineLyrics {
+        gen_id: u64,
         timeline: Timeline,
+    },
+    MoreWords {
+        request: std::sync::Weak<()>,
+        timeline: Timeline,
+    },
+    OnlineArtwork {
+        gen_id: u64,
         cover_pixels: Vec<u8>,
         palette: CoverPalette,
     },
@@ -327,11 +374,16 @@ pub enum WorkerMsg {
         liked: Vec<i64>,
     },
     QrReady {
+        generation: u64,
         key: String,
         side: usize,
         bits: Vec<bool>,
     },
+    QrFailed {
+        generation: u64,
+    },
     QrPolled {
+        generation: u64,
         key: String,
         status: QrStatus,
     },
@@ -340,6 +392,38 @@ pub enum WorkerMsg {
         pixels: Vec<u8>,
     },
     LocalScanned(LocalLibrary),
+    AutoMixPlanned {
+        gen_id: u64,
+        next_path: PathBuf,
+        plan: cloudy_playback::TransitionPlan,
+    },
+    CloudUploadProgress {
+        status: String,
+    },
+    CloudUploadDone {
+        uploaded: usize,
+        failed: usize,
+        last_error: Option<String>,
+    },
+    RecognizeProgress {
+        gen_id: u64,
+        secs: f32,
+        level: f32,
+    },
+    RecognizeDone {
+        gen_id: u64,
+        results: Vec<RecognizedSong>,
+        error: Option<String>,
+    },
+    CaptionSegment {
+        gen_id: u64,
+        segment: speech::CaptionSegment,
+    },
+    CaptionStatus {
+        gen_id: u64,
+        done: bool,
+        error: Option<String>,
+    },
 }
 
 pub fn url_key(s: &str) -> u64 {
@@ -368,11 +452,38 @@ fn read_sidecar_lyrics(path: &Path) -> Timeline {
             &yrc
         };
         let lines = Timeline::build(&lrc, &tr, timed, &roman);
-        if !lines.0.is_empty() {
+        if lines.0.iter().any(|l| l.timed) {
             return lines;
         }
+        let enhanced = Timeline::from_text(&lrc);
+        if enhanced.0.iter().any(|l| l.timed) {
+            return enhanced.with_reference(&lines).unwrap_or(lines);
+        }
+        if !lines.0.is_empty() {
+            return with_timed_sidecar(path, lines);
+        }
     }
-    Timeline::from_text(&lrc)
+    with_timed_sidecar(path, Timeline::from_text(&lrc))
+}
+
+fn with_timed_sidecar(path: &Path, base: Timeline) -> Timeline {
+    if base.0.iter().any(|l| l.timed) {
+        return base;
+    }
+    let ttml = read_text_file(path, "ttml");
+    if !ttml.is_empty()
+        && let Some(t) = Timeline::from_ttml(&ttml).with_reference(&base)
+    {
+        return t;
+    }
+    let mut raw = vec![];
+    if let Ok(file) = std::fs::File::open(path.with_extension("krc"))
+        && file.take((4 << 20) + 1).read_to_end(&mut raw).is_ok()
+        && let Some(t) = Timeline::from_krc_bytes(&raw).with_reference(&base)
+    {
+        return t;
+    }
+    base
 }
 
 pub struct Model {
@@ -381,16 +492,22 @@ pub struct Model {
     pub history: PlayHistory,
     pub local_lib: LocalLibrary,
     pub downloads: DownloadQueue,
+    active_download: Option<(u64, std::sync::Arc<()>)>,
     pub netease: NeteaseClient,
     pub player: Player,
     pub offline: bool,
 
     // Unified playback queue
-    pub queue_tracks: Vec<SavedTrack>,
-    pub queue_index: usize,
-    pub queue_mode: Mode,
+    pub queue: Queue<SavedTrack>,
+    session_writer: session::Writer,
+    pause_on_load: bool,
     pub loading_online: bool,
-    load_gen: u64,
+    pub(crate) load_gen: u64,
+    automix_planned_gen: u64,
+    pub automix_badge: Option<String>,
+    audio_request: Option<std::sync::Arc<()>>,
+    words_request: Option<std::sync::Arc<()>>,
+    original_lyrics: Option<Timeline>,
 
     // Active track visuals & lyrics
     pub lyrics: Timeline,
@@ -455,12 +572,26 @@ pub struct Model {
     pub fm_loading: bool,
     pub cloud_drive: Option<CloudDrive>,
     pub cloud_loading: bool,
+    pub cloud_upload_status: Option<String>,
     pub podcasts_rec: Vec<Podcast>,
     pub podcasts_hot: Vec<Podcast>,
     pub podcasts_loading: bool,
     pub comments: Option<CommentsPage>,
     pub comments_loading: bool,
     pub comments_thread: String,
+
+    // Song recognition (听歌识曲) & local ASR captions
+    pub recognize_mic: bool,
+    pub recognize_active: bool,
+    pub recognize_secs: f32,
+    pub recognize_level: f32,
+    pub recognize_status: String,
+    pub recognize_results: Vec<RecognizedSong>,
+    recognize_gen: u64,
+    recognize_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub captions_active: bool,
+    captions_segments: Vec<speech::CaptionSegment>,
+    captions_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 
     // Audio devices & Discord RPC
     pub audio_devices: Vec<String>,
@@ -471,6 +602,9 @@ pub struct Model {
     pub qr_matrix: Option<(usize, Vec<bool>)>,
     pub qr_status: String,
     qr_last_poll: Instant,
+    login_client: Option<NeteaseClient>,
+    qr_generation: u64,
+    polling: bool,
 
     // Async thumbnail cache
     pub thumbs: HashMap<u64, Vec<u8>>,
@@ -486,14 +620,18 @@ pub struct Model {
     pub toast: Option<(String, Instant)>,
     pub request_add_folder: bool,
     pub request_open_files: bool,
+    pub request_upload_cloud: bool,
     pub request_choose_download_dir: bool,
     pub request_toggle_fullscreen: bool,
     pub request_toggle_mini: bool,
+    pub request_raise: bool,
     pub request_quit: bool,
 
     // Background worker channel
     tx: Sender<WorkerMsg>,
     rx: Receiver<WorkerMsg>,
+    account_tx: Sender<WorkerMsg>,
+    account_rx: Receiver<WorkerMsg>,
     seek_after_load: Option<Duration>,
     last_track_state: State,
 }
@@ -535,20 +673,27 @@ impl Model {
         };
 
         let (tx, rx) = mpsc::channel();
+        let (account_tx, account_rx) = mpsc::channel();
         let mut m = Self {
             dirs,
             settings,
             history,
             local_lib,
             downloads,
+            active_download: None,
             netease,
             player,
             offline,
-            queue_tracks: Vec::new(),
-            queue_index: 0,
-            queue_mode: Mode::Order,
+            queue: Queue::new(vec![]),
+            session_writer: session::Writer::default(),
+            pause_on_load: false,
             loading_online: false,
             load_gen: 0,
+            automix_planned_gen: 0,
+            automix_badge: None,
+            audio_request: None,
+            words_request: None,
+            original_lyrics: None,
             lyrics: Timeline::default(),
             lyrics_loaded: false,
             cover_pixels: Vec::new(),
@@ -603,18 +748,33 @@ impl Model {
             fm_loading: false,
             cloud_drive: None,
             cloud_loading: false,
+            cloud_upload_status: None,
             podcasts_rec: Vec::new(),
             podcasts_hot: Vec::new(),
             podcasts_loading: false,
             comments: None,
             comments_loading: false,
             comments_thread: String::new(),
+            recognize_mic: false,
+            recognize_active: false,
+            recognize_secs: 0.0,
+            recognize_level: 0.0,
+            recognize_status: "点击「开始识曲」聆听系统音频或麦克风".into(),
+            recognize_results: Vec::new(),
+            recognize_gen: 0,
+            recognize_cancel: None,
+            captions_active: false,
+            captions_segments: Vec::new(),
+            captions_cancel: None,
             audio_devices,
             discord: DiscordRpc::new(),
             qr_key: None,
             qr_matrix: None,
             qr_status: "请使用网易云音乐 App 扫码登录".into(),
             qr_last_poll: Instant::now(),
+            login_client: None,
+            qr_generation: 0,
+            polling: false,
             thumbs: HashMap::new(),
             thumb_pending: HashSet::new(),
             volume,
@@ -626,13 +786,17 @@ impl Model {
             toast: None,
             request_add_folder: false,
             request_open_files: false,
+            request_upload_cloud: false,
             request_choose_download_dir: false,
             request_toggle_fullscreen: false,
             request_toggle_mini: false,
+            request_raise: false,
             request_quit: false,
             tx,
             rx,
-            seek_after_load: (!at.is_zero()).then_some(at),
+            account_tx,
+            account_rx,
+            seek_after_load: None,
             last_track_state: State::Idle,
         };
 
@@ -655,16 +819,10 @@ impl Model {
                 .collect();
             m.now_playing = true;
             m.np_progress = 1.0;
-            m.start_queue(saved, 0);
+            m.queue = Queue::new(saved);
+            m.load_at(at, offline);
         } else if !offline && !session.tracks.is_empty() {
-            m.queue_tracks = session.tracks;
-            m.queue_index = session.index.min(m.queue_tracks.len().saturating_sub(1));
-            m.queue_mode = match session.mode.as_str() {
-                "loop" => Mode::Loop,
-                "one" => Mode::One,
-                "shuffle" => Mode::Shuffle,
-                _ => Mode::Order,
-            };
+            m.restore_queue(session);
         }
 
         if !offline {
@@ -701,7 +859,7 @@ impl Model {
     }
 
     pub fn current_track(&self) -> Option<&SavedTrack> {
-        self.queue_tracks.get(self.queue_index)
+        self.queue.current()
     }
 
     pub fn is_current_liked(&self) -> bool {
@@ -717,7 +875,37 @@ impl Model {
         if let (Some(t), Some(d)) = (self.drag_progress, self.duration()) {
             d.mul_f32(t)
         } else {
-            self.player.position()
+            self.position()
+        }
+    }
+
+    pub fn position(&self) -> Duration {
+        self.seek_after_load
+            .unwrap_or_else(|| self.player.position())
+    }
+
+    pub fn seek_to(&mut self, pos: Duration) {
+        if self.current_track().is_none() {
+            return;
+        }
+        let pos = self.duration().map_or(pos, |d| d.min(pos));
+        if self.loading_online {
+            self.seek_after_load = Some(pos);
+        } else {
+            self.player.seek(pos);
+        }
+        self.follow = true;
+    }
+
+    pub fn wants_playback(&self) -> bool {
+        if self.loading_online {
+            !self.pause_on_load
+        } else {
+            !self.player.is_paused()
+                && !matches!(
+                    self.player.state(),
+                    State::Ended | State::Idle | State::Failed
+                )
         }
     }
 
@@ -745,8 +933,11 @@ impl Model {
         if tracks.is_empty() {
             return;
         }
-        self.queue_tracks = tracks;
-        self.queue_index = index.min(self.queue_tracks.len() - 1);
+        let mode = self.queue.mode();
+        let row = index.min(tracks.len() - 1);
+        self.queue = Queue::new(tracks);
+        self.queue.jump(row);
+        self.queue.set_mode(mode);
         self.load_current_track();
     }
 
@@ -821,25 +1012,33 @@ impl Model {
                 self.current_gain.1,
                 self.settings.normalize_loudness,
             );
-            if let Some(p) = cur_path {
-                next_player.play(vec![p], 0);
-                if !pos.is_zero() {
-                    next_player.seek(pos);
-                }
-                if was_paused {
-                    next_player.pause(true);
-                }
+            if let Some(stream) = self.player.current_stream() {
+                next_player.play_stream(stream, pos, was_paused);
+            } else if let Some(p) = cur_path {
+                next_player.play_at(vec![p], 0, pos, was_paused);
             }
             self.player = next_player;
         }
     }
 
     fn load_current_track(&mut self) {
-        let Some(track) = self.queue_tracks.get(self.queue_index).cloned() else {
+        self.load_at(Duration::ZERO, false);
+    }
+
+    fn load_at(&mut self, offset: Duration, paused: bool) {
+        let Some(track) = self.queue.current().cloned() else {
             return;
         };
+        self.seek_after_load = Some(offset);
+        self.pause_on_load = paused || self.offline;
         self.load_gen += 1;
         let gen_id = self.load_gen;
+        self.automix_planned_gen = 0;
+        self.automix_badge = None;
+        self.stop_captions();
+        self.audio_request = None;
+        self.words_request = None;
+        self.original_lyrics = None;
         self.lyrics = Timeline::default();
         self.lyrics_loaded = false;
         self.cover_pixels.clear();
@@ -856,7 +1055,7 @@ impl Model {
         self.row_focus.clear();
         self.row_vel.clear();
 
-        if !self.offline {
+        if !self.offline && !paused {
             self.history.record(track.clone());
             let _ = self.history.save(&self.dirs);
             self.save_session();
@@ -865,13 +1064,9 @@ impl Model {
         if let Some(path) = track.local_path.clone() {
             self.loading_online = false;
             self.player.set_replay_gain(0.0, 0.0, false);
-            self.player.play(vec![path.clone()], 0);
-            if self.offline {
-                self.player.pause(true);
-            }
-            if let Some(pos) = self.seek_after_load.take() {
-                self.player.seek(pos);
-            }
+            self.player
+                .play_at(vec![path.clone()], 0, offset, self.pause_on_load);
+            self.seek_after_load = None;
             let tx = self.tx.clone();
             thread::spawn(move || {
                 let meta = Metadata::read(&path).unwrap_or_default();
@@ -891,106 +1086,132 @@ impl Model {
                     quality,
                 });
             });
-        } else if track.id > 0 {
+        } else if track.id > 0 && !self.offline {
             self.loading_online = true;
             self.player.stop();
             let client = self.netease.clone();
             let level = self.settings.quality.api_level().to_owned();
-            let cover_url = track.cover_url.clone();
+            self.request_metadata(&track, gen_id);
             let tx = self.tx.clone();
-            thread::spawn(
-                move || match resolve_and_cache_audio(&client, track.id, &level) {
-                    Ok((audio_path, info)) => {
-                        let quality_label = info.quality_label().to_owned();
-                        let timeline = match client.lyrics(track.id) {
-                            Ok(ly) => {
-                                let built =
-                                    Timeline::build(&ly.lrc, &ly.translation, &ly.yrc, &ly.roman);
-                                if built.0.is_empty() {
-                                    Timeline::from_text(&ly.lrc)
-                                } else {
-                                    built
-                                }
-                            }
-                            Err(_) => Timeline::default(),
-                        };
-                        let cover_pixels = fetch_cached_cover(&client, &cover_url, SIDE)
-                            .ok()
-                            .and_then(|b| art::decode(&b).ok())
-                            .unwrap_or_default();
-                        let palette = art::extract_palette(&cover_pixels);
-                        let _ = tx.send(WorkerMsg::OnlineTrackReady {
-                            gen_id,
-                            audio_path,
-                            quality_label,
-                            gain_db: info.gain,
-                            peak: info.peak,
-                            timeline,
-                            cover_pixels,
-                            palette,
-                        });
-                    }
-                    Err(e) => {
+            let request =
+                std::sync::Arc::downgrade(self.audio_request.insert(std::sync::Arc::new(())));
+            thread::spawn(move || {
+                let mut started = false;
+                let send = |audio_path, stream, info: &cloudy_netease::StreamInfo| {
+                    let _ = tx.send(WorkerMsg::OnlineTrackReady {
+                        gen_id,
+                        audio_path,
+                        stream,
+                        quality_label: info.quality_label().to_owned(),
+                        gain_db: info.gain,
+                        peak: info.peak,
+                    });
+                };
+                let result = stream_audio(
+                    &client,
+                    track.id,
+                    &level,
+                    || request.strong_count() != 0,
+                    |stream, info| {
+                        started = true;
+                        send(stream.path().to_owned(), Some(stream), info);
+                    },
+                );
+                match result {
+                    Ok((path, info)) if !started => send(path, None, &info),
+                    Err(e) if request.strong_count() != 0 => {
                         let _ = tx.send(WorkerMsg::OnlineTrackFailed {
                             gen_id,
                             error: e.to_string(),
                         });
                     }
-                },
-            );
+                    _ => {}
+                }
+            });
         }
+    }
+
+    // Lyrics and art never hold back a playable stream. Each independently
+    // completes against the identity of the load that started it.
+    fn request_metadata(&self, track: &SavedTrack, gen_id: u64) {
+        let id = track.id;
+        let client = self.netease.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let timeline = client
+                .lyrics(id)
+                .map(|ly| {
+                    let built = Timeline::build(&ly.lrc, &ly.translation, &ly.yrc, &ly.roman);
+                    if built.0.is_empty() {
+                        Timeline::from_text(&ly.lrc)
+                    } else {
+                        built
+                    }
+                })
+                .unwrap_or_default();
+            let _ = tx.send(WorkerMsg::OnlineLyrics { gen_id, timeline });
+        });
+        if track.cover_url.is_empty() {
+            return;
+        }
+        let url = track.cover_url.clone();
+        let client = self.netease.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            if let Ok(bytes) = fetch_cached_cover(&client, &url, SIDE)
+                && let Ok(cover_pixels) = art::decode(&bytes)
+            {
+                let palette = art::extract_palette(&cover_pixels);
+                let _ = tx.send(WorkerMsg::OnlineArtwork {
+                    gen_id,
+                    cover_pixels,
+                    palette,
+                });
+            }
+        });
+    }
+
+    fn request_words(&mut self) {
+        self.words_request = None;
+        if !self.settings.more_words || self.offline || !self.lyrics.wants_words() {
+            return;
+        }
+        let Some(track) = self
+            .current_track()
+            .filter(|t| t.id > 0 && t.program_id == 0 && t.local_path.is_none())
+            .cloned()
+        else {
+            return;
+        };
+        let request = std::sync::Arc::downgrade(self.words_request.insert(std::sync::Arc::new(())));
+        let tx = self.tx.clone();
+        let reference = self.lyrics.clone();
+        thread::spawn(move || {
+            if let Some(timeline) =
+                cloudy_netease::wordlyrics::find(&track, &reference, || request.strong_count() > 0)
+            {
+                let _ = tx.send(WorkerMsg::MoreWords { request, timeline });
+            }
+        });
     }
 
     pub fn step_track(&mut self, back: bool) {
-        if self.queue_tracks.is_empty() {
-            return;
+        if self.queue.step(back) {
+            self.load_current_track();
         }
-        let len = self.queue_tracks.len();
-        self.queue_index = match self.queue_mode {
-            Mode::Shuffle if len > 1 => {
-                let mut next = fastrand::usize(..len);
-                if next == self.queue_index {
-                    next = (next + 1) % len;
-                }
-                next
-            }
-            _ if back => {
-                if self.queue_index == 0 {
-                    len - 1
-                } else {
-                    self.queue_index - 1
-                }
-            }
-            _ => (self.queue_index + 1) % len,
-        };
-        self.load_current_track();
-    }
-
-    fn save_session(&self) {
-        let mode = match self.queue_mode {
-            Mode::Order => "order",
-            Mode::Loop => "loop",
-            Mode::One => "one",
-            Mode::Shuffle => "shuffle",
-        };
-        let state = SessionState {
-            tracks: self.queue_tracks.clone(),
-            index: self.queue_index,
-            mode: mode.into(),
-            position_ms: self.player.position().as_millis() as u64,
-            volume: self.volume,
-        };
-        let _ = state.save(&self.dirs);
     }
 
     pub fn pump_downloads(&mut self) {
-        if self.offline || self.downloads.has_running() {
+        if self.offline || self.active_download.is_some() || self.downloads.has_running() {
             return;
         }
         let Some(job) = self.downloads.next_pending().cloned() else {
             return;
         };
         let job_id = job.job_id;
+        let token = std::sync::Arc::new(());
+        let request = std::sync::Arc::downgrade(&token);
+        self.active_download = Some((job_id, token));
         self.downloads
             .set_status(job_id, DownloadStatus::Running { done: 0, total: 0 });
         let _ = self.downloads.save(&self.dirs);
@@ -1001,8 +1222,13 @@ impl Model {
         let tx = self.tx.clone();
         thread::spawn(move || {
             let mut last_emit = Instant::now();
-            let res =
-                download_track_with_assets(&client, &job.track, &level, &dest, |done, total| {
+            let res = download_track_with_assets(
+                &client,
+                &job.track,
+                &level,
+                &dest,
+                || request.strong_count() > 0,
+                |done, total| {
                     if last_emit.elapsed() >= Duration::from_millis(120) {
                         last_emit = Instant::now();
                         let _ = tx.send(WorkerMsg::DownloadProgress {
@@ -1011,7 +1237,8 @@ impl Model {
                             total,
                         });
                     }
-                });
+                },
+            );
             let mapped = res
                 .map(|(p, info)| (p, info.quality_label().to_owned()))
                 .map_err(|e| e.to_string());
@@ -1052,7 +1279,7 @@ impl Model {
         self.discovery_loading = true;
         self.discovery_error = None;
         let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || {
             let playlists = client.featured_playlists(12);
             let charts = client.charts();
@@ -1088,7 +1315,7 @@ impl Model {
         }
         self.daily_loading = true;
         let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || match client.daily_songs() {
             Ok(songs) => {
                 let _ = tx.send(WorkerMsg::DailyLoaded { songs, error: None });
@@ -1109,7 +1336,7 @@ impl Model {
         self.fm_loading = true;
         let client = self.netease.clone();
         let mode = self.fm_mode;
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || match client.personal_fm(mode) {
             Ok(tracks) => {
                 let _ = tx.send(WorkerMsg::FmLoaded {
@@ -1134,7 +1361,7 @@ impl Model {
         }
         self.cloud_loading = true;
         let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || match client.cloud_songs() {
             Ok(drive) => {
                 let _ = tx.send(WorkerMsg::CloudLoaded {
@@ -1157,7 +1384,7 @@ impl Model {
         }
         self.podcasts_loading = true;
         let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || {
             let rec = client.recommended_podcasts().unwrap_or_default();
             match client.hot_podcasts(12, 0) {
@@ -1188,7 +1415,7 @@ impl Model {
         self.detail_gen += 1;
         let gen_id = self.detail_gen;
         let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || match client.podcast_detail(id) {
             Ok(pod) => {
                 let programs = client.podcast_programs(id, 50, 0).unwrap_or_default();
@@ -1227,7 +1454,7 @@ impl Model {
             return;
         }
         let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || match client.thread_comments(&thread_id, 0, 30) {
             Ok(page) => {
                 let _ = tx.send(WorkerMsg::CommentsLoaded {
@@ -1248,7 +1475,7 @@ impl Model {
 
     pub fn fetch_account(&mut self) {
         let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || {
             let profile = client.account().ok().flatten();
             let (made, saved, liked) = if let Some(ref p) = profile {
@@ -1283,7 +1510,7 @@ impl Model {
             SearchTab::Podcasts => SearchType::Podcasts,
         };
         let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || match client.search_page(&q, kind, 30, 0) {
             Ok(result) => {
                 let _ = tx.send(WorkerMsg::SearchLoaded {
@@ -1311,7 +1538,7 @@ impl Model {
         self.detail_gen += 1;
         let gen_id = self.detail_gen;
         let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || match client.playlist_detail(id) {
             Ok(pl) => {
                 let _ = tx.send(WorkerMsg::PlaylistLoaded {
@@ -1339,7 +1566,7 @@ impl Model {
         self.detail_gen += 1;
         let gen_id = self.detail_gen;
         let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || match client.album_detail(id) {
             Ok(al) => {
                 let _ = tx.send(WorkerMsg::AlbumLoaded {
@@ -1372,7 +1599,7 @@ impl Model {
         self.detail_gen += 1;
         let gen_id = self.detail_gen;
         let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let tx = self.account_tx.clone();
         thread::spawn(move || match client.artist_detail(id) {
             Ok(ar) => {
                 let _ = tx.send(WorkerMsg::ArtistLoaded {
@@ -1391,23 +1618,91 @@ impl Model {
         });
     }
 
-    pub fn start_qr_login(&mut self) {
+    fn reset_account(&mut self) {
+        // Drop every pending reply from the prior account without interrupting local playback.
+        (self.account_tx, self.account_rx) = mpsc::channel();
+        self.login_client = None;
+        self.qr_generation += 1;
+        self.qr_status.clear();
         self.qr_key = None;
         self.qr_matrix = None;
-        self.qr_status = "正在获取登录二维码…".into();
-        let client = self.netease.clone();
-        let tx = self.tx.clone();
+        self.polling = false;
+        self.profile = None;
+        self.user_made.clear();
+        self.user_saved.clear();
+        self.liked_ids.clear();
+        self.cloud_drive = None;
+        self.cloud_loading = false;
+        self.daily_songs.clear();
+        self.daily_loading = false;
+        self.fm_tracks.clear();
+        self.fm_loading = false;
+        self.discovery_playlists.clear();
+        self.discovery_charts.clear();
+        self.discovery_loading = false;
+        self.discovery_error = None;
+        self.comments = None;
+        self.comments_thread.clear();
+        self.comments_loading = false;
+        self.active_playlist = None;
+        self.active_artist = None;
+        self.active_album = None;
+        self.active_podcast = None;
+        self.detail_loading = false;
+        self.search_result = SearchResult::default();
+        self.search_query.clear();
+        self.search_focused = false;
+        self.search_loading = false;
+        self.podcasts_hot.clear();
+        self.podcasts_rec.clear();
+        self.podcasts_loading = false;
+        self.modal = Modal::None;
+        if !matches!(self.page, Page::Local | Page::Downloads | Page::Recent) {
+            self.page = Page::Discovery;
+            self.scroll_y = 0.;
+        }
+        self.prev_page = self.page;
+        if !self.offline {
+            self.fetch_discovery();
+        }
+    }
+
+    pub fn start_qr_login(&mut self) {
+        if self.offline || self.profile.is_some() || self.modal != Modal::Login {
+            return;
+        }
+        let (generation, client) = self.prepare_qr();
+        let tx = self.account_tx.clone();
         thread::spawn(move || {
             if let Ok(key) = client.qr_key()
                 && let Ok((side, bits)) = NeteaseClient::qr_matrix(&key)
             {
-                let _ = tx.send(WorkerMsg::QrReady { key, side, bits });
+                let _ = tx.send(WorkerMsg::QrReady {
+                    generation,
+                    key,
+                    side,
+                    bits,
+                });
+            } else {
+                let _ = tx.send(WorkerMsg::QrFailed { generation });
             }
         });
     }
 
+    fn prepare_qr(&mut self) -> (u64, NeteaseClient) {
+        self.qr_generation += 1;
+        let generation = self.qr_generation;
+        self.polling = false;
+        self.qr_key = None;
+        self.qr_matrix = None;
+        self.qr_status = "正在获取登录二维码…".into();
+        let client = self.netease.pending_login();
+        self.login_client = Some(client.clone());
+        (generation, client)
+    }
+
     fn poll_qr(&mut self) {
-        if self.modal != Modal::Login || self.profile.is_some() {
+        if self.modal != Modal::Login || self.profile.is_some() || self.polling || self.offline {
             return;
         }
         let Some(key) = self.qr_key.clone() else {
@@ -1417,12 +1712,21 @@ impl Model {
             return;
         }
         self.qr_last_poll = Instant::now();
-        let client = self.netease.clone();
-        let tx = self.tx.clone();
+        let Some(client) = self.login_client.clone() else {
+            return;
+        };
+        let generation = self.qr_generation;
+        self.polling = true;
+        let tx = self.account_tx.clone();
         thread::spawn(move || {
-            if let Ok(status) = client.qr_check(&key) {
-                let _ = tx.send(WorkerMsg::QrPolled { key, status });
-            }
+            let status = client
+                .qr_check(&key)
+                .unwrap_or_else(|_| QrStatus::Error(0, "网络连接失败，正在重试".into()));
+            let _ = tx.send(WorkerMsg::QrPolled {
+                generation,
+                key,
+                status,
+            });
         });
     }
 
@@ -1452,14 +1756,376 @@ impl Model {
         self.discord.update(self.settings.discord_rpc, presence);
     }
 
+    fn peek_next_track(&self) -> Option<SavedTrack> {
+        let len = self.queue.items().len();
+        if len == 0 {
+            return None;
+        }
+        let cur = self.queue.cursor()?;
+        let next_idx = match self.queue.mode() {
+            Mode::One => cur,
+            Mode::Order => {
+                if cur + 1 < len {
+                    cur + 1
+                } else {
+                    return None;
+                }
+            }
+            Mode::Loop | Mode::Shuffle => (cur + 1) % len,
+        };
+        self.queue.items().nth(next_idx).cloned()
+    }
+
+    fn maybe_plan_automix(&mut self) {
+        self.automix_planned_gen = self.load_gen;
+        let Some(cur_path) = self.player.queue().current().cloned() else {
+            return;
+        };
+        if !cur_path.exists() {
+            return;
+        }
+        let Some(next) = self.peek_next_track() else {
+            return;
+        };
+        let gen_id = self.load_gen;
+        let client = self.netease.clone();
+        let level = self.settings.quality.api_level().to_owned();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let next_path = if let Some(p) = next.local_path {
+                p
+            } else if next.id > 0 {
+                match resolve_and_cache_audio(&client, next.id, &level) {
+                    Ok((p, _)) => p,
+                    Err(_) => return,
+                }
+            } else {
+                return;
+            };
+            if let Some(plan) = cloudy_playback::automix::plan_files(&cur_path, &next_path) {
+                let _ = tx.send(WorkerMsg::AutoMixPlanned {
+                    gen_id,
+                    next_path,
+                    plan,
+                });
+            }
+        });
+    }
+
+    fn handle_automix_transition(&mut self) {
+        if let Some(tr) = self.current_track()
+            && tr.id > 0
+            && !self.offline
+        {
+            let client = self.netease.clone();
+            let id = tr.id;
+            let secs = self.duration().map_or(180, |d| d.as_secs());
+            thread::spawn(move || {
+                let _ = client.scrobble(id, 0, secs);
+            });
+        }
+        if !self.queue.ended() {
+            return;
+        }
+        let Some(track) = self.current_track().cloned() else {
+            return;
+        };
+        self.load_gen += 1;
+        let gen_id = self.load_gen;
+        self.automix_planned_gen = 0;
+        self.automix_badge = None;
+        self.stop_captions();
+        self.words_request = None;
+        self.original_lyrics = None;
+        self.lyrics = Timeline::default();
+        self.lyrics_loaded = false;
+        self.cover_pixels.clear();
+        self.cover_palette = CoverPalette::default();
+        self.cover_key = 0;
+        self.quality_badge = track.quality_label.clone();
+        self.follow = true;
+        self.settled = false;
+        self.focus = 0.0;
+        self.target = 0.0;
+        self.velocity = 0.0;
+        self.row_focus.clear();
+        self.row_vel.clear();
+
+        if !self.offline {
+            self.history.record(track.clone());
+            let _ = self.history.save(&self.dirs);
+            self.save_session();
+        }
+        if let Some(path) = track.local_path.clone() {
+            let tx = self.tx.clone();
+            thread::spawn(move || {
+                let meta = Metadata::read(&path).unwrap_or_default();
+                let quality = meta.quality_label(&path).to_owned();
+                let cover_pixels = art::decode(&meta.cover).unwrap_or_default();
+                let palette = art::extract_palette(&cover_pixels);
+                let mut timeline = read_sidecar_lyrics(&path);
+                if timeline.0.is_empty() {
+                    timeline = Timeline::from_text(&meta.lyrics);
+                }
+                let _ = tx.send(WorkerMsg::LocalTrackMeta {
+                    gen_id,
+                    timeline,
+                    meta,
+                    cover_pixels,
+                    palette,
+                    quality,
+                });
+            });
+        } else if track.id > 0 && !self.offline {
+            self.request_metadata(&track, gen_id);
+        }
+    }
+
+    pub fn upload_cloud_files(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        if !self.netease.has_session() {
+            self.say("请先登录网易云账号再上传云盘");
+            self.modal = Modal::Login;
+            return;
+        }
+        let total_files = paths.len();
+        self.cloud_upload_status = Some(format!("准备上传 {total_files} 个音频文件…"));
+        let client = self.netease.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let mut uploaded = 0usize;
+            let mut failed = 0usize;
+            let mut last_error = None;
+            for (i, path) in paths.iter().enumerate() {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let _ = tx.send(WorkerMsg::CloudUploadProgress {
+                    status: format!("正在上传 ({}/{total_files})：{name}", i + 1),
+                });
+                let tx_p = tx.clone();
+                let name_p = name.clone();
+                match client.cloud_upload(path, move |sent, total| {
+                    let pct = if total > 0 {
+                        (sent as f64 / total as f64 * 100.0).min(100.0) as u32
+                    } else {
+                        0
+                    };
+                    let _ = tx_p.send(WorkerMsg::CloudUploadProgress {
+                        status: format!("上传 ({}/{total_files}) {name_p} {pct}%", i + 1),
+                    });
+                }) {
+                    Ok(_) => uploaded += 1,
+                    Err(e) => {
+                        failed += 1;
+                        last_error = Some(e.to_string());
+                    }
+                }
+            }
+            let _ = tx.send(WorkerMsg::CloudUploadDone {
+                uploaded,
+                failed,
+                last_error,
+            });
+        });
+    }
+
+    pub fn start_recognize(&mut self) {
+        self.stop_recognize();
+        self.recognize_gen += 1;
+        let gen_id = self.recognize_gen;
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.recognize_cancel = Some(cancel.clone());
+        self.recognize_active = true;
+        self.recognize_secs = 0.0;
+        self.recognize_level = 0.0;
+        self.recognize_results.clear();
+        self.recognize_status = if self.recognize_mic {
+            "正在通过麦克风聆听…".into()
+        } else {
+            "正在聆听系统正在播放的音频…".into()
+        };
+        let source = if self.recognize_mic {
+            CaptureSource::Microphone
+        } else {
+            CaptureSource::System
+        };
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let cap = match LiveCapture::start(source) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(WorkerMsg::RecognizeDone {
+                        gen_id,
+                        results: Vec::new(),
+                        error: Some(e.to_string()),
+                    });
+                    return;
+                }
+            };
+            let asks = [6.0f32, 9.0, 12.0, 15.0];
+            let mut next_ask = 0usize;
+            let opened = Instant::now();
+            loop {
+                if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+                if cap.failed.load(std::sync::atomic::Ordering::Acquire) {
+                    let _ = tx.send(WorkerMsg::RecognizeDone {
+                        gen_id,
+                        results: Vec::new(),
+                        error: Some("音频采集设备已中断".into()),
+                    });
+                    return;
+                }
+                let (secs, level) = cap.stats();
+                let _ = tx.send(WorkerMsg::RecognizeProgress {
+                    gen_id,
+                    secs,
+                    level,
+                });
+                if secs < 0.05 && opened.elapsed() > Duration::from_secs(8) {
+                    let _ = tx.send(WorkerMsg::RecognizeDone {
+                        gen_id,
+                        results: Vec::new(),
+                        error: Some("未检测到声音，请检查音源或音量".into()),
+                    });
+                    return;
+                }
+                if next_ask < asks.len() && secs >= asks[next_ask] {
+                    let is_last = next_ask + 1 == asks.len();
+                    next_ask += 1;
+                    let (pcm, rate, _) = cap.snapshot();
+                    match cloudy_netease::recognize::recognize_pcm(&pcm, rate) {
+                        Ok(results) if !results.is_empty() || is_last => {
+                            let _ = tx.send(WorkerMsg::RecognizeDone {
+                                gen_id,
+                                results,
+                                error: None,
+                            });
+                            return;
+                        }
+                        Ok(_) => {}
+                        Err(e) if is_last => {
+                            let _ = tx.send(WorkerMsg::RecognizeDone {
+                                gen_id,
+                                results: Vec::new(),
+                                error: Some(e.to_string()),
+                            });
+                            return;
+                        }
+                        Err(_) => {}
+                    }
+                }
+                thread::sleep(Duration::from_millis(60));
+            }
+        });
+    }
+
+    pub fn stop_recognize(&mut self) {
+        if let Some(flag) = self.recognize_cancel.take() {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.recognize_active = false;
+    }
+
+    pub fn stop_captions(&mut self) {
+        if let Some(flag) = self.captions_cancel.take() {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.captions_active = false;
+        self.captions_segments.clear();
+    }
+
+    pub fn toggle_captions(&mut self) {
+        if self.captions_active {
+            self.stop_captions();
+            self.say("已关闭本地语音字幕");
+            return;
+        }
+        let Some(audio_path) = self.player.queue().current().cloned() else {
+            self.say("请先播放一首音频或播客节目");
+            return;
+        };
+        if !audio_path.exists() {
+            self.say("音频尚在缓存中，请稍候再试");
+            return;
+        }
+        match speech::check_availability(&self.dirs.data) {
+            speech::SpeechAvailability::Missing {
+                expected_dir,
+                reason,
+            } => {
+                self.say(format!(
+                    "{reason}（目录：{}）",
+                    expected_dir.to_string_lossy()
+                ));
+                return;
+            }
+            speech::SpeechAvailability::Ready { .. } => {}
+        }
+        let gen_id = self.load_gen;
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.captions_cancel = Some(cancel.clone());
+        self.captions_active = true;
+        self.captions_segments.clear();
+        self.say("正在本地转写实时字幕（Qwen3-ASR）…");
+        let data_root = self.dirs.data.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || match speech::Recognizer::open(&data_root) {
+            Ok(mut rec) => {
+                let res = rec.transcribe_file(
+                    &audio_path,
+                    || !cancel.load(std::sync::atomic::Ordering::Acquire),
+                    |segment| {
+                        let _ = tx.send(WorkerMsg::CaptionSegment { gen_id, segment });
+                    },
+                );
+                let _ = tx.send(WorkerMsg::CaptionStatus {
+                    gen_id,
+                    done: true,
+                    error: res.err().map(|e| e.to_string()),
+                });
+            }
+            Err(e) => {
+                let _ = tx.send(WorkerMsg::CaptionStatus {
+                    gen_id,
+                    done: true,
+                    error: Some(e.to_string()),
+                });
+            }
+        });
+    }
+
     pub fn tick(&mut self, dt: f32) -> Result<bool> {
         let before = self.player.state();
         self.player.update();
-        if let Some(e) = self.player.error() {
+        if before != State::Failed
+            && let Some(e) = self.player.error()
+        {
             self.say(format!("播放错误：{e}"));
         }
+        let mut changed = false;
+        if self.player.take_transitioned() {
+            self.handle_automix_transition();
+            changed = true;
+        }
         let now_state = self.player.state();
-        let mut changed = before != now_state || now_state == State::Playing;
+        changed |= before != now_state || now_state == State::Playing;
+
+        if self.settings.automix
+            && now_state == State::Playing
+            && !self.offline
+            && self.automix_planned_gen != self.load_gen
+            && let Some(dur) = self.duration()
+            && dur >= Duration::from_secs(15)
+            && dur.saturating_sub(self.position()) <= Duration::from_secs(28)
+        {
+            self.maybe_plan_automix();
+        }
 
         // Auto-advance queue & scrobble when track finishes
         if now_state == State::Ended && self.last_track_state != State::Ended && !self.offline {
@@ -1473,19 +2139,13 @@ impl Model {
                     let _ = client.scrobble(id, 0, secs);
                 });
             }
-            match self.queue_mode {
-                Mode::One => self.load_current_track(),
-                Mode::Order => {
-                    if self.queue_index + 1 < self.queue_tracks.len() {
-                        self.queue_index += 1;
-                        self.load_current_track();
-                    }
-                }
-                Mode::Loop | Mode::Shuffle => self.step_track(false),
+            if self.queue.ended() {
+                self.load_current_track();
             }
             changed = true;
         }
-        self.last_track_state = now_state;
+        self.keep_session(dt, self.player.state());
+        self.last_track_state = self.player.state();
 
         // Enable real-time FFT only when Now Playing is visible & playing
         let need_fft =
@@ -1496,7 +2156,7 @@ impl Model {
         }
 
         // Drain worker messages
-        while let Ok(msg) = self.rx.try_recv() {
+        while let Ok(msg) = self.rx.try_recv().or_else(|_| self.account_rx.try_recv()) {
             changed = true;
             match msg {
                 WorkerMsg::LocalTrackMeta {
@@ -1507,7 +2167,7 @@ impl Model {
                     palette,
                     quality,
                 } if gen_id == self.load_gen => {
-                    if let Some(tr) = self.queue_tracks.get_mut(self.queue_index) {
+                    if let Some(tr) = self.queue.current_mut() {
                         if !meta.title.is_empty() {
                             tr.title = meta.title;
                         }
@@ -1537,21 +2197,45 @@ impl Model {
                 WorkerMsg::OnlineTrackReady {
                     gen_id,
                     audio_path,
+                    stream,
                     quality_label,
                     gain_db,
                     peak,
-                    timeline,
-                    cover_pixels,
-                    palette,
                 } if gen_id == self.load_gen => {
                     self.loading_online = false;
                     self.quality_badge = quality_label.clone();
                     self.current_gain = (gain_db, peak);
-                    if let Some(tr) = self.queue_tracks.get_mut(self.queue_index) {
+                    if let Some(tr) = self.queue.current_mut() {
                         tr.quality_label = quality_label;
                     }
+                    self.player
+                        .set_replay_gain(gain_db, peak, self.settings.normalize_loudness);
+                    let offset = self.seek_after_load.take().unwrap_or_default();
+                    if let Some(source) = stream {
+                        self.player.play_stream(source, offset, self.pause_on_load);
+                    } else {
+                        self.player
+                            .play_at(vec![audio_path], 0, offset, self.pause_on_load);
+                    }
+                }
+                WorkerMsg::OnlineLyrics { gen_id, timeline } if gen_id == self.load_gen => {
                     self.lyrics = timeline;
                     self.lyrics_loaded = true;
+                    self.reset_lyric_springs();
+                    self.request_words();
+                }
+                WorkerMsg::MoreWords { request, timeline }
+                    if request.strong_count() > 0 && self.settings.more_words =>
+                {
+                    self.words_request = None;
+                    self.original_lyrics = Some(std::mem::replace(&mut self.lyrics, timeline));
+                    self.reset_lyric_springs();
+                }
+                WorkerMsg::OnlineArtwork {
+                    gen_id,
+                    cover_pixels,
+                    palette,
+                } if gen_id == self.load_gen => {
                     self.cover_pixels = cover_pixels;
                     self.cover_palette = palette;
                     self.cover_key = if self.cover_pixels.is_empty() {
@@ -1559,10 +2243,6 @@ impl Model {
                     } else {
                         self.load_gen.saturating_mul(2654435761) | 1
                     };
-                    self.reset_lyric_springs();
-                    self.player
-                        .set_replay_gain(gain_db, peak, self.settings.normalize_loudness);
-                    self.player.play(vec![audio_path], 0);
                 }
                 WorkerMsg::OnlineTrackFailed { gen_id, error } if gen_id == self.load_gen => {
                     self.loading_online = false;
@@ -1700,11 +2380,21 @@ impl Model {
                     job_id,
                     done,
                     total,
-                } => {
+                } if self
+                    .active_download
+                    .as_ref()
+                    .is_some_and(|(id, _)| *id == job_id) =>
+                {
                     self.downloads
                         .set_status(job_id, DownloadStatus::Running { done, total });
                 }
-                WorkerMsg::DownloadFinished { job_id, result } => {
+                WorkerMsg::DownloadFinished { job_id, result }
+                    if self
+                        .active_download
+                        .as_ref()
+                        .is_some_and(|(id, _)| *id == job_id) =>
+                {
+                    self.active_download = None;
                     match result {
                         Ok((path, quality)) => {
                             self.downloads
@@ -1730,13 +2420,31 @@ impl Model {
                     self.user_saved = saved;
                     self.liked_ids = liked.into_iter().collect();
                 }
-                WorkerMsg::QrReady { key, side, bits } => {
+                WorkerMsg::QrFailed { generation }
+                    if generation == self.qr_generation && self.modal == Modal::Login =>
+                {
+                    self.qr_status = "二维码获取失败，请点击刷新".into();
+                }
+                WorkerMsg::QrReady {
+                    generation,
+                    key,
+                    side,
+                    bits,
+                } if generation == self.qr_generation && self.modal == Modal::Login => {
                     self.qr_key = Some(key);
                     self.qr_matrix = Some((side, bits));
                     self.qr_status = "请使用网易云音乐 App 扫码登录".into();
                     self.qr_last_poll = Instant::now();
                 }
-                WorkerMsg::QrPolled { key, status } if self.qr_key.as_deref() == Some(&key) => {
+                WorkerMsg::QrPolled {
+                    generation,
+                    key,
+                    status,
+                } if self.modal == Modal::Login
+                    && generation == self.qr_generation
+                    && self.qr_key.as_deref() == Some(&key) =>
+                {
+                    self.polling = false;
                     match status {
                         QrStatus::Waiting => {}
                         QrStatus::Scanned { nickname, .. } => {
@@ -1747,9 +2455,16 @@ impl Model {
                             self.qr_key = None;
                         }
                         QrStatus::Confirmed => {
+                            let Some(client) = self.login_client.take() else {
+                                continue;
+                            };
+                            if let Err(e) = self.netease.accept_login(&client) {
+                                self.qr_key = None;
+                                self.qr_status = e.to_string();
+                                continue;
+                            }
+                            self.reset_account();
                             self.qr_status = "登录成功".into();
-                            self.qr_key = None;
-                            self.modal = Modal::None;
                             self.say("登录成功");
                             self.fetch_account();
                             self.fetch_daily();
@@ -1771,6 +2486,88 @@ impl Model {
                     self.local_lib = lib;
                     if self.page == Page::Local {
                         self.say(format!("本地音乐已刷新，共 {count} 首"));
+                    }
+                }
+                WorkerMsg::AutoMixPlanned {
+                    gen_id,
+                    next_path,
+                    plan,
+                } if gen_id == self.load_gen && self.settings.automix => {
+                    self.automix_badge = Some(format!(
+                        "{} {:.1}s",
+                        plan.style.label(),
+                        plan.overlap.as_secs_f32()
+                    ));
+                    self.player.stage_next(next_path, plan);
+                }
+                WorkerMsg::CloudUploadProgress { status } => {
+                    self.cloud_upload_status = Some(status);
+                }
+                WorkerMsg::CloudUploadDone {
+                    uploaded,
+                    failed,
+                    last_error,
+                } => {
+                    self.cloud_upload_status = None;
+                    if failed == 0 {
+                        self.say(format!("已成功上传 {uploaded} 首歌曲到云盘"));
+                    } else if let Some(err) = last_error {
+                        self.say(format!(
+                            "云盘上传：成功 {uploaded} 首，失败 {failed} 首（{err}）"
+                        ));
+                    } else {
+                        self.say(format!("云盘上传：成功 {uploaded} 首，失败 {failed} 首"));
+                    }
+                    if uploaded > 0 {
+                        self.fetch_cloud();
+                    }
+                }
+                WorkerMsg::RecognizeProgress {
+                    gen_id,
+                    secs,
+                    level,
+                } if gen_id == self.recognize_gen && self.recognize_active => {
+                    self.recognize_secs = secs;
+                    self.recognize_level = level;
+                    self.recognize_status = format!("正在聆听… {secs:.1}s");
+                }
+                WorkerMsg::RecognizeDone {
+                    gen_id,
+                    results,
+                    error,
+                } if gen_id == self.recognize_gen => {
+                    self.recognize_active = false;
+                    self.recognize_cancel = None;
+                    self.recognize_level = 0.0;
+                    if let Some(err) = error {
+                        self.recognize_status = err;
+                    } else if results.is_empty() {
+                        self.recognize_status = "未识别出匹配歌曲，可换个片段再试".into();
+                    } else {
+                        self.recognize_status = format!("识别到 {} 首候选歌曲", results.len());
+                        self.recognize_results = results;
+                    }
+                }
+                WorkerMsg::CaptionSegment { gen_id, segment }
+                    if gen_id == self.load_gen && self.captions_active =>
+                {
+                    self.captions_segments.push(segment);
+                    self.lyrics = speech::segments_to_timeline(&self.captions_segments);
+                    self.lyrics_loaded = true;
+                }
+                WorkerMsg::CaptionStatus {
+                    gen_id,
+                    done,
+                    error,
+                } if gen_id == self.load_gen => {
+                    if let Some(err) = error {
+                        self.captions_active = false;
+                        self.say(format!("本地字幕失败：{err}"));
+                    } else if done {
+                        self.say(format!(
+                            "本地字幕生成完成（共 {} 句）",
+                            self.captions_segments.len()
+                        ));
                     }
                 }
                 _ => {}
@@ -1953,6 +2750,45 @@ impl Model {
         }
     }
 
+    #[allow(dead_code)]
+    pub fn apply_media_command(&mut self, cmd: crate::media::MediaCommand) {
+        use crate::media::MediaCommand;
+        match cmd {
+            MediaCommand::Play => {
+                if !self.wants_playback() {
+                    self.activate(Action::Play);
+                }
+            }
+            MediaCommand::Pause => {
+                if self.wants_playback() {
+                    self.activate(Action::Play);
+                }
+            }
+            MediaCommand::PlayPause => self.activate(Action::Play),
+            MediaCommand::Stop => self.player.stop(),
+            MediaCommand::Next => self.activate(Action::Next),
+            MediaCommand::Previous => self.activate(Action::Previous),
+            MediaCommand::Seek(pos) => self.seek_to(pos),
+            MediaCommand::SeekOffset(us) => {
+                let cur = self.position().as_micros() as i128;
+                let next = (cur + i128::from(us)).max(0) as u64;
+                let clamped = self.duration().map_or(Duration::from_micros(next), |d| {
+                    Duration::from_micros(next).min(d)
+                });
+                self.seek_to(clamped);
+            }
+            MediaCommand::SetVolume(v) => self.set_volume(v),
+            MediaCommand::SetLoopMode(mode) => {
+                self.queue.set_mode(mode);
+                self.player.set_mode(mode);
+                self.save_session();
+            }
+            MediaCommand::ToggleLike => self.activate(Action::ToggleLikeCurrent),
+            MediaCommand::Raise => self.request_raise = true,
+            MediaCommand::Quit => self.request_quit = true,
+        }
+    }
+
     pub fn activate(&mut self, action: Action) {
         if action != Action::FocusSearch {
             self.search_focused = false;
@@ -2015,7 +2851,7 @@ impl Model {
                 self.request_toggle_mini = true;
             }
             Action::OpenModal(modal) => {
-                if self.modal == modal {
+                if self.modal == modal && !matches!(modal, Modal::Settings(_)) {
                     self.modal = Modal::None;
                 } else {
                     self.modal = modal;
@@ -2029,31 +2865,43 @@ impl Model {
                 self.modal_scroll_y = 0.0;
                 self.open_comments();
             }
-            Action::CloseModal | Action::ModalBackdrop => self.modal = Modal::None,
+            Action::CloseModal | Action::ModalBackdrop => {
+                if self.modal == Modal::Recognize {
+                    self.stop_recognize();
+                }
+                self.modal = Modal::None;
+            }
             Action::ModalBody => {}
             Action::Previous => self.step_track(true),
             Action::Next => self.step_track(false),
+            Action::Play if self.loading_online => {
+                self.pause_on_load = !self.pause_on_load;
+            }
             Action::Play => {
                 if self.current_track().is_none() && !self.local_lib.tracks.is_empty() {
                     let tracks: Vec<_> =
                         self.local_lib.tracks.iter().map(|t| t.to_saved()).collect();
                     self.start_queue(tracks, 0);
-                } else if self.player.state() == State::Idle && self.current_track().is_some() {
-                    self.load_current_track();
+                } else if matches!(self.player.state(), State::Idle | State::Failed)
+                    && self.current_track().is_some()
+                {
+                    // A failed progressive source cannot be replayed. Resolve a fresh one at the last audible frame.
+                    self.load_at(self.position(), false);
                 } else {
-                    self.player
-                        .pause(!self.player.is_paused() && self.player.state() != State::Ended);
+                    self.player.pause(self.wants_playback());
                 }
             }
             Action::Mode => {
-                self.queue_mode = match self.queue_mode {
+                let mode = match self.queue.mode() {
                     Mode::Order => Mode::Loop,
                     Mode::Loop => Mode::One,
                     Mode::One => Mode::Shuffle,
                     Mode::Shuffle => Mode::Order,
                 };
-                self.player.set_mode(self.queue_mode);
-                let label = match self.queue_mode {
+                // The decoder sees only one resolved file. The unified queue owns repetition.
+                self.queue.set_mode(mode);
+                self.save_session();
+                let label = match mode {
                     Mode::Order => "顺序播放",
                     Mode::Loop => "列表循环",
                     Mode::One => "单曲循环",
@@ -2069,8 +2917,7 @@ impl Model {
             Action::Slider(SliderKind::Progress) => {
                 let pos = self.time();
                 if self.drag_progress.take().is_some() {
-                    self.player.seek(pos);
-                    self.follow = true;
+                    self.seek_to(pos);
                 }
             }
             Action::Slider(_) => {}
@@ -2138,9 +2985,7 @@ impl Model {
                 if !self.lyrics.plain()
                     && let Some(line) = self.lyrics.0.get(row)
                 {
-                    self.player
-                        .seek(Duration::from_nanos(line.start.max(0) as u64));
-                    self.follow = true;
+                    self.seek_to(Duration::from_nanos(line.start.max(0) as u64));
                 }
             }
             Action::ToggleTrans => {
@@ -2153,6 +2998,17 @@ impl Model {
             }
             Action::ToggleLyricBlur => {
                 self.settings.lyric_blur = !self.settings.lyric_blur;
+                let _ = self.settings.save(&self.dirs);
+            }
+            Action::ToggleMoreWords => {
+                self.settings.more_words = !self.settings.more_words;
+                if !self.settings.more_words
+                    && let Some(base) = self.original_lyrics.take()
+                {
+                    self.lyrics = base;
+                    self.reset_lyric_springs();
+                }
+                self.request_words();
                 let _ = self.settings.save(&self.dirs);
             }
             Action::ToggleDesktopLyrics => {
@@ -2174,29 +3030,38 @@ impl Model {
                 });
             }
             Action::PlayQueueIndex(idx) => {
-                if idx < self.queue_tracks.len() {
-                    self.queue_index = idx;
+                if self.queue.jump(idx) {
                     self.load_current_track();
                 }
             }
             Action::RemoveQueueIndex(idx) => {
-                if idx < self.queue_tracks.len() {
-                    self.queue_tracks.remove(idx);
-                    if self.queue_tracks.is_empty() {
-                        self.player.stop();
-                        self.queue_index = 0;
-                    } else if idx < self.queue_index {
-                        self.queue_index -= 1;
-                    } else if idx == self.queue_index {
-                        self.queue_index = self.queue_index.min(self.queue_tracks.len() - 1);
-                        self.load_current_track();
-                    }
+                if self.queue.remove(idx) {
+                    self.save_session();
                 }
             }
             Action::ClearQueue => {
-                self.queue_tracks.clear();
-                self.queue_index = 0;
+                // Drop delayed audio, cover and lyric replies together with their track.
+                self.load_gen += 1;
+                self.audio_request = None;
+                self.words_request = None;
+                self.original_lyrics = None;
+                self.seek_after_load = None;
+                self.drag_progress = None;
+                self.lyrics = Timeline::default();
+                self.lyrics_loaded = true;
+                self.reset_lyric_springs();
+                self.cover_key = 0;
+                self.cover_pixels.clear();
+                self.cover_palette = CoverPalette::default();
+                self.quality_badge.clear();
+                self.loading_online = false;
+                let mode = self.queue.mode();
+                self.queue = Queue::new(vec![]);
+                self.queue.set_mode(mode);
                 self.player.stop();
+                if !self.offline {
+                    self.save_session();
+                }
                 self.say("已清空播放队列");
             }
             Action::PlayLocalIndex(idx) => {
@@ -2326,6 +3191,33 @@ impl Model {
                 }
             }
             Action::RefreshCloud => self.fetch_cloud(),
+            Action::UploadCloudFiles => self.request_upload_cloud = true,
+            Action::StartRecognize => self.start_recognize(),
+            Action::StopRecognize => {
+                self.stop_recognize();
+                self.recognize_status = "已停止识曲".into();
+            }
+            Action::SetRecognizeMic(mic) => {
+                if self.recognize_mic != mic {
+                    self.recognize_mic = mic;
+                    if self.recognize_active {
+                        self.start_recognize();
+                    }
+                }
+            }
+            Action::PlayRecognized(idx) => {
+                if let Some(rec) = self.recognize_results.get(idx).cloned() {
+                    let saved = rec.track.to_saved(self.settings.quality.label());
+                    self.stop_recognize();
+                    self.modal = Modal::None;
+                    self.start_queue(vec![saved], 0);
+                    if let Some(start) = rec.start {
+                        self.seek_to(start);
+                    }
+                    self.now_playing = true;
+                }
+            }
+            Action::ToggleCaptions => self.toggle_captions(),
             Action::PlayCloudIndex(idx) => {
                 if let Some(d) = &self.cloud_drive {
                     let q = self.settings.quality.label();
@@ -2338,7 +3230,7 @@ impl Model {
                 if let Some(d) = &self.cloud_drive {
                     let fid = d.file_ids.get(&track_id).copied().unwrap_or(track_id);
                     let client = self.netease.clone();
-                    let tx = self.tx.clone();
+                    let tx = self.account_tx.clone();
                     thread::spawn(move || {
                         let ok = client.cloud_delete(&[fid]).is_ok();
                         let _ = tx.send(WorkerMsg::CloudDeleted { track_id, ok });
@@ -2368,8 +3260,17 @@ impl Model {
                 self.say("已清除已完成下载记录");
             }
             Action::RemoveDownload(idx) => {
+                if let Some(item) = self.downloads.items.get(idx)
+                    && self
+                        .active_download
+                        .as_ref()
+                        .is_some_and(|(id, _)| *id == item.job_id)
+                {
+                    self.active_download = None;
+                }
                 self.downloads.remove(idx);
                 let _ = self.downloads.save(&self.dirs);
+                self.pump_downloads();
             }
             Action::PlayDownload(idx) => {
                 if let Some(item) = self.downloads.items.get(idx)
@@ -2426,6 +3327,21 @@ impl Model {
                     self.settings.normalize_loudness,
                 );
                 let _ = self.settings.save(&self.dirs);
+            }
+            Action::ToggleAutoMix => {
+                self.settings.automix = !self.settings.automix;
+                if !self.settings.automix {
+                    self.player.cancel_next();
+                    self.automix_badge = None;
+                } else {
+                    self.automix_planned_gen = 0;
+                }
+                let _ = self.settings.save(&self.dirs);
+                self.say(if self.settings.automix {
+                    "已开启智能转场 (AutoMix)"
+                } else {
+                    "已关闭智能转场"
+                });
             }
             Action::CycleSpeed => {
                 let speeds = [0.75f32, 1.0, 1.25, 1.5, 2.0];
@@ -2492,6 +3408,10 @@ impl Model {
                 self.settings.close_to_tray = !self.settings.close_to_tray;
                 let _ = self.settings.save(&self.dirs);
             }
+            Action::ToggleTaskbarProgress => {
+                self.settings.taskbar_progress = !self.settings.taskbar_progress;
+                let _ = self.settings.save(&self.dirs);
+            }
             Action::RemoveLocalFolder(idx) => {
                 if idx < self.settings.local_folders.len() {
                     self.settings.local_folders.remove(idx);
@@ -2538,13 +3458,12 @@ impl Model {
             }
             Action::RefreshQr => self.start_qr_login(),
             Action::Logout => {
-                self.netease.logout();
-                self.profile = None;
-                self.user_made.clear();
-                self.user_saved.clear();
-                self.liked_ids.clear();
-                self.cloud_drive = None;
-                self.modal = Modal::None;
+                if let Err(err) = self.netease.logout() {
+                    self.say(format!("无法清除本机登录信息：{err}"));
+                    return;
+                }
+                self.netease = self.netease.pending_login();
+                self.reset_account();
                 self.say("已退出登录");
             }
         }
@@ -2556,6 +3475,185 @@ mod tests {
     use super::*;
     use std::path::Path;
 
+    // Removing a running job cancels its transfer and late replies cannot complete a requeued copy.
+    #[test]
+    fn cancel_active_download() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("cloudy-cancel-{}", fastrand::u64(..)));
+        let dirs = AppDirs::from_root(&root);
+        let (player, _) = Player::offline(48000)?;
+        let mut m = Model::new(dirs.clone(), player, vec![], None, true, Duration::ZERO);
+        let song = SavedTrack {
+            id: 15,
+            ..Default::default()
+        };
+        let job_id = m.downloads.enqueue(song.clone()).unwrap();
+        m.downloads
+            .set_status(job_id, DownloadStatus::Running { done: 1, total: 20 });
+        let token = std::sync::Arc::new(());
+        let request = std::sync::Arc::downgrade(&token);
+        m.active_download = Some((job_id, token));
+        m.activate(Action::RemoveDownload(0));
+        assert!(request.upgrade().is_none());
+        assert!(DownloadQueue::load(&dirs).items.is_empty());
+        let next_id = m.downloads.enqueue(song).unwrap();
+        m.active_download = Some((next_id, std::sync::Arc::new(())));
+        m.tx.send(WorkerMsg::DownloadProgress {
+            job_id,
+            done: 19,
+            total: 20,
+        })?;
+        m.tx.send(WorkerMsg::DownloadFinished {
+            job_id,
+            result: Ok(("old.mp3".into(), "HQ".into())),
+        })?;
+        m.tick(0.)?;
+        assert_eq!(m.active_download.as_ref().unwrap().0, next_id);
+        assert_eq!(m.downloads.items.len(), 1);
+        assert_eq!(m.downloads.items[0].status, DownloadStatus::Pending);
+        assert!(m.toast.is_none());
+        drop(m);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    // After logout neither queued replies nor requests completing later may restore personal data.
+    #[test]
+    fn logout_discards_previous_account() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("cloudy-switch-{}", fastrand::u64(..)));
+        let dirs = AppDirs::from_root(&root);
+        let (player, _) = Player::offline(48000)?;
+        let mut m = Model::new(dirs, player, vec![], None, true, Duration::ZERO);
+        m.profile = Some(Profile::default());
+        m.page = Page::Cloud;
+        m.liked_ids.insert(17);
+        m.cloud_loading = true;
+        m.search_query = "previous".into();
+        let old = m.account_tx.clone();
+        old.send(WorkerMsg::AccountLoaded {
+            profile: Some(Profile::default()),
+            made: vec![],
+            saved: vec![],
+            liked: vec![42],
+        })?;
+        m.activate(Action::Logout);
+        assert!(
+            old.send(WorkerMsg::CloudLoaded {
+                drive: Some(CloudDrive::default()),
+                error: None
+            })
+            .is_err()
+        );
+        m.tick(0.)?;
+        assert!(m.profile.is_none() && m.liked_ids.is_empty() && m.search_query.is_empty());
+        assert!(!m.cloud_loading && m.cloud_drive.is_none());
+        assert_eq!(m.page, Page::Discovery);
+        m.account_tx.send(WorkerMsg::AccountLoaded {
+            profile: Some(Profile::default()),
+            made: vec![],
+            saved: vec![],
+            liked: vec![93],
+        })?;
+        m.tick(0.)?;
+        assert_eq!(m.liked_ids, HashSet::from([93]));
+        drop(m);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    // A delayed QR response after refresh or dismissal must never replace the visible code or confirm login.
+    #[test]
+    fn refresh_rejects_old_qr() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("cloudy-qr-{}", fastrand::u64(..)));
+        let dirs = AppDirs::from_root(&root);
+        let (player, _) = Player::offline(48000)?;
+        let mut m = Model::new(dirs, player, vec![], None, true, Duration::ZERO);
+        m.activate(Action::OpenModal(Modal::Login));
+        let (first, _) = m.prepare_qr();
+        let (second, _) = m.prepare_qr();
+        for (generation, key) in [(second, "current"), (first, "stale")] {
+            m.account_tx.send(WorkerMsg::QrReady {
+                generation,
+                key: key.into(),
+                side: 1,
+                bits: vec![true],
+            })?;
+        }
+        m.account_tx.send(WorkerMsg::QrPolled {
+            generation: first,
+            key: "current".into(),
+            status: QrStatus::Confirmed,
+        })?;
+        m.tick(0.)?;
+        assert_eq!(m.qr_key.as_deref(), Some("current"));
+        assert!(m.login_client.is_some());
+        m.activate(Action::CloseModal);
+        m.account_tx.send(WorkerMsg::QrPolled {
+            generation: second,
+            key: "current".into(),
+            status: QrStatus::Confirmed,
+        })?;
+        m.tick(0.)?;
+        assert_eq!(m.modal, Modal::None);
+        assert!(!m.dirs.auth_path().exists());
+        drop(m);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    // Late audio, lyrics and a supplementary transcript cannot resurrect a cleared queue.
+    #[test]
+    fn clear_drops_inflight_replies() -> Result<()> {
+        let dirs = AppDirs::from_root(
+            std::env::temp_dir().join(format!("cloudy-rs-clear-{}", std::process::id())),
+        );
+        let (player, _) = Player::offline(48000)?;
+        let mut m = Model::new(
+            dirs,
+            player,
+            vec![],
+            Some(MotionLevel::Off),
+            true,
+            Duration::ZERO,
+        );
+        let gen_id = m.load_gen;
+        let request = std::sync::Arc::downgrade(m.words_request.insert(std::sync::Arc::new(())));
+        m.tx.send(WorkerMsg::OnlineTrackReady {
+            gen_id,
+            audio_path: "expired.mp3".into(),
+            stream: None,
+            quality_label: "HQ".into(),
+            gain_db: 0.,
+            peak: 0.,
+        })?;
+        m.tx.send(WorkerMsg::OnlineLyrics {
+            gen_id,
+            timeline: Timeline::from_text("[00:00]old"),
+        })?;
+        m.tx.send(WorkerMsg::MoreWords {
+            request,
+            timeline: Timeline::from_text("[0,10](0,10,0)old"),
+        })?;
+        m.activate(Action::ClearQueue);
+        m.tick(0.)?;
+        assert_eq!(m.player.state(), State::Idle);
+        assert!(m.lyrics.0.is_empty() && m.quality_badge.is_empty());
+        Ok(())
+    }
+
+    // A row partly behind the fixed header can only be clicked inside the scrolled viewport.
+    #[test]
+    fn scroll_clips_input() {
+        use crate::canvas::rect;
+        let mut hits = HitMap::default();
+        hits.push(rect(0., 0., 200., 200.), Action::ModalBody);
+        hits.push(rect(0., 0., 200., 48.), Action::ToggleTrans);
+        hits.push(rect(0., 48., 200., 48.), Action::ToggleMoreWords);
+        hits.clip_since(1, rect(0., 70., 200., 100.));
+        assert_eq!(hits.hit(20., 12.).unwrap().0, Action::ModalBody);
+        assert_eq!(hits.hit(20., 60.).unwrap().0, Action::ModalBody);
+        assert_eq!(hits.hit(20., 75.).unwrap().0, Action::ToggleMoreWords);
+    }
+
     // A drag previews position without seeking until release, including while paused, and lyric click seeks.
     #[test]
     fn seek_on_release_and_lyric_click() -> Result<()> {
@@ -2563,7 +3661,7 @@ mod tests {
         let dirs = AppDirs::from_root(&root);
         let (player, _out) = Player::offline(48000)?;
         let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/player/testdata/seek.flac");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/player/seek.flac");
         let mut m = Model::new(
             dirs,
             player,

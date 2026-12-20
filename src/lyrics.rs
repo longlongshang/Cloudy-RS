@@ -1,6 +1,9 @@
 //! Parse Cloudy's LRC and NetEase YRC into spans of the original UTF-8.
 //! A row is followed by its word records. Times are nanoseconds.
+mod sources;
+mod sung;
 mod timeline;
+pub use sung::Sweep;
 pub use timeline::{Line, Timeline, Word, spread};
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]

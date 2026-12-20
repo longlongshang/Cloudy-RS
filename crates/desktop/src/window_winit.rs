@@ -1,14 +1,18 @@
 //! Native Linux (X11 & Wayland) desktop window using `winit` + `softbuffer` +
 //! pure-Rust `tiny-skia`/`cosmic-text`, with floating Desktop Lyrics, drag-and-drop,
 //! IME search input, media keys, F11 fullscreen, and headless `--capture`.
+#[cfg(target_os = "linux")]
+use crate::media_linux::LinuxMedia;
 use crate::{
+    automation::AutomationServer,
     canvas::{Canvas, rect},
     cli::{LaunchOptions, apply_page_arg},
+    media::{MediaSnapshot, song_title},
     model::{Action, Modal, Model},
     theme::{Color, WHITE},
     view,
 };
-use cloudy_playback::{Player, Result};
+use cloudy_playback::Result;
 use softbuffer::{Context, Surface};
 use std::{
     num::NonZeroU32,
@@ -35,20 +39,8 @@ pub fn error(msg: &str) {
 
 pub fn run() -> Result<()> {
     let opts = LaunchOptions::parse()?;
-    let offline = opts.capture.is_some();
     let dirs = opts.dirs();
-
-    let player = if offline {
-        Player::offline(48000)?.0
-    } else {
-        match Player::open() {
-            Ok(p) => p,
-            Err(e) => {
-                eprintln!("Cloudy-RS: audio device unavailable ({e}), starting offline");
-                Player::offline(48000)?.0
-            }
-        }
-    };
+    let (player, offline) = opts.open_player(&dirs)?;
 
     let mut model = Model::new(
         dirs,
@@ -99,6 +91,10 @@ pub fn run() -> Result<()> {
         last_tick: Instant::now(),
         last_lyrics_locked: false,
         saved_normal_size: None,
+        last_title: String::new(),
+        automation: AutomationServer::start(opts.isolated),
+        #[cfg(target_os = "linux")]
+        media: LinuxMedia::new(),
     };
     event_loop.run_app(&mut app)?;
     Ok(())
@@ -119,6 +115,10 @@ struct LinuxApp {
     last_tick: Instant,
     last_lyrics_locked: bool,
     saved_normal_size: Option<(f64, f64)>,
+    last_title: String,
+    automation: Option<AutomationServer>,
+    #[cfg(target_os = "linux")]
+    media: LinuxMedia,
 }
 
 impl LinuxApp {
@@ -177,6 +177,13 @@ impl LinuxApp {
                 self.model.add_local_files(picked);
             }
         }
+        if self.model.request_upload_cloud {
+            self.model.request_upload_cloud = false;
+            let picked = pick_files_linux();
+            if !picked.is_empty() {
+                self.model.upload_cloud_files(picked);
+            }
+        }
         if self.model.request_toggle_fullscreen {
             self.model.request_toggle_fullscreen = false;
             if let Some(win) = &self.main_win {
@@ -215,10 +222,31 @@ impl LinuxApp {
                 win.request_redraw();
             }
         }
+        if self.model.request_raise {
+            self.model.request_raise = false;
+            if let Some(win) = &self.main_win {
+                win.set_minimized(false);
+                win.focus_window();
+            }
+        }
         if self.model.request_quit {
             self.model.request_quit = false;
             event_loop.exit();
         }
+        let snap = MediaSnapshot::from_model(&self.model);
+        let title = if snap.has_track {
+            song_title(&snap.title, &snap.artist)
+        } else {
+            "Cloudy-RS".to_owned()
+        };
+        if title != self.last_title {
+            self.last_title.clone_from(&title);
+            if let Some(win) = &self.main_win {
+                win.set_title(&title);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        self.media.sync(&snap, &self.model.cover_pixels);
         self.sync_desktop_lyrics(event_loop);
     }
 
@@ -356,9 +384,19 @@ impl ApplicationHandler for LinuxApp {
         let dt = now.duration_since(self.last_tick).as_secs_f32();
         if dt >= 0.015 {
             self.last_tick = now;
+            #[allow(unused_mut)]
+            let mut media_acted = false;
+            #[cfg(target_os = "linux")]
+            for cmd in self.media.poll_commands() {
+                self.model.apply_media_command(cmd);
+                media_acted = true;
+            }
+            if let Some(auto) = &self.automation {
+                media_acted |= auto.poll(&mut self.model);
+            }
             if let Ok(changed) = self.model.tick(dt) {
                 self.process_pending_requests(event_loop);
-                if changed {
+                if changed || media_acted {
                     if let Some(win) = &self.main_win {
                         win.request_redraw();
                     }

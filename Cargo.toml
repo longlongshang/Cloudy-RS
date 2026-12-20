@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/storage", "crates/netease", "crates/playback", "crates/desktop"]
+default-members = ["crates/desktop"]
 resolver = "3"
 
 [package]
@@ -11,9 +12,13 @@ publish = false
 
 [lib]
 name = "cloudy_core"
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [dependencies]
+base64 = "0.22"
+flate2 = "1"
+roxmltree = "0.21"
+serde_json = "1"
 rustfft = "6.4"
 unicode-script = "0.5"
 

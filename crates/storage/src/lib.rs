@@ -162,8 +162,7 @@ fn dir_size(path: &Path) -> u64 {
 }
 
 /// Atomically write bytes to `path` via a sibling temporary file + sync + rename.
-/// On Windows, `fs::rename` over an existing file can fail with `AlreadyExists` or
-/// sharing contention, so we fall back to removing the destination after flushing.
+/// A failed replacement must leave the previous settings or session intact.
 pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -184,10 +183,6 @@ pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
-    if fs::rename(&tmp, path).is_ok() {
-        return Ok(());
-    }
-    let _ = fs::remove_file(path);
     if let Err(err) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(err);

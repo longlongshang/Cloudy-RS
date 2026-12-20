@@ -2,11 +2,17 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod art;
+mod automation;
 mod canvas;
 mod cli;
 #[cfg(all(windows, not(feature = "soft-renderer")))]
 mod desktop_lyrics;
 mod discord;
+mod media;
+#[cfg(target_os = "linux")]
+mod media_linux;
+#[cfg(all(windows, not(feature = "soft-renderer")))]
+mod media_win;
 mod model;
 mod theme;
 mod view;

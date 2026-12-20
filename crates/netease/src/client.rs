@@ -18,6 +18,8 @@ use std::{
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct SessionCookies {
+    #[serde(skip)]
+    transient: bool,
     music_u: String,
     csrf: String,
     nmtid: String,
@@ -33,22 +35,52 @@ pub struct NeteaseClient {
 
 impl NeteaseClient {
     pub fn new(dirs: AppDirs) -> Self {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(20))
-            .timeout_write(Duration::from_secs(20))
-            .build();
         let device_id = eapi::load_or_create_device_id(&dirs);
         let cookies = read_json::<SessionCookies>(&dirs.auth_path())
             .ok()
             .flatten()
             .unwrap_or_default();
+        Self::with_session(dirs, device_id, cookies)
+    }
+
+    fn with_session(dirs: AppDirs, device_id: String, cookies: SessionCookies) -> Self {
         Self {
-            agent,
+            agent: ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_secs(10))
+                .timeout_read(Duration::from_secs(20))
+                .timeout_write(Duration::from_secs(20))
+                .build(),
             dirs,
             device_id,
             cookies: Arc::new(Mutex::new(cookies)),
         }
+    }
+
+    /// QR polls must never persist credentials until their dialog accepts a confirmation.
+    pub fn pending_login(&self) -> Self {
+        Self::with_session(
+            self.dirs.clone(),
+            self.device_id.clone(),
+            SessionCookies {
+                transient: true,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub fn accept_login(&mut self, pending: &Self) -> Result<()> {
+        let mut next = pending.cookies.lock().unwrap().clone();
+        if !next.transient || next.music_u.is_empty() {
+            return Err("未获取登录状态，请重新扫码".into());
+        }
+        next.transient = false;
+        {
+            let mut old = self.cookies.lock().unwrap();
+            write_json_atomic(&self.dirs.auth_path(), &next)?;
+            old.transient = true;
+        }
+        *self = Self::with_session(self.dirs.clone(), self.device_id.clone(), next);
+        Ok(())
     }
 
     pub fn dirs(&self) -> &AppDirs {
@@ -64,39 +96,37 @@ impl NeteaseClient {
     }
 
     pub fn save_session(&self) -> Result<()> {
-        let snap = self.cookies.lock().unwrap().clone();
-        if snap.music_u.is_empty() {
+        // Hold the generation lock through the write so a late refresh cannot undo logout.
+        let snap = self.cookies.lock().unwrap();
+        if snap.transient || snap.music_u.is_empty() {
             return Err("no session cookie".into());
         }
-        write_json_atomic(&self.dirs.auth_path(), &snap)
+        write_json_atomic(&self.dirs.auth_path(), &*snap)
     }
 
-    pub fn clear_session(&self) {
-        if let Ok(mut c) = self.cookies.lock() {
-            c.music_u.clear();
-            c.csrf.clear();
+    pub fn clear_session(&self) -> Result<()> {
+        let mut c = self.cookies.lock().unwrap();
+        if !c.transient
+            && let Err(e) = std::fs::remove_file(self.dirs.auth_path())
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.into());
         }
-        let _ = std::fs::remove_file(self.dirs.auth_path());
+        *c = SessionCookies {
+            transient: true,
+            ..Default::default()
+        };
+        Ok(())
     }
 
     /// Import a browser `Cookie` header or raw `MUSIC_U` token and verify with NetEase.
-    pub fn import_cookie(&self, raw: &str) -> Result<Profile> {
-        let parsed = parse_cookie_text(raw).ok_or("cookie holds no MUSIC_U")?;
-        {
-            let mut c = self.cookies.lock().unwrap();
-            c.music_u = parsed.music_u;
-            c.csrf = parsed.csrf;
-        }
-        match self.account()? {
-            Some(prof) => {
-                self.save_session()?;
-                Ok(prof)
-            }
-            None => {
-                self.clear_session();
-                Err("cookie holds no live session".into())
-            }
-        }
+    pub fn import_cookie(&mut self, raw: &str) -> Result<Profile> {
+        let mut parsed = parse_cookie_text(raw).ok_or("cookie holds no MUSIC_U")?;
+        parsed.transient = true;
+        let pending = Self::with_session(self.dirs.clone(), self.device_id.clone(), parsed);
+        let profile = pending.account()?.ok_or("cookie holds no live session")?;
+        self.accept_login(&pending)?;
+        Ok(profile)
     }
 
     fn cookie_header_web(&self) -> String {
@@ -180,7 +210,7 @@ impl NeteaseClient {
         Ok(val)
     }
 
-    fn eapi_post(&self, path: &str, mut data: Map<String, Value>) -> Result<Value> {
+    pub(crate) fn eapi_post(&self, path: &str, mut data: Map<String, Value>) -> Result<Value> {
         let (music_u, nmtid, csrf) = {
             let c = self.cookies.lock().unwrap();
             (c.music_u.clone(), c.nmtid.clone(), c.csrf.clone())
@@ -220,9 +250,9 @@ impl NeteaseClient {
         Ok(Some(serde_json::from_value(p.clone())?))
     }
 
-    pub fn logout(&self) {
+    pub fn logout(&self) -> Result<()> {
         let cookie = self.cookie_header_web();
-        self.clear_session();
+        self.clear_session()?;
         if !cookie.is_empty() {
             let agent = self.agent.clone();
             std::thread::spawn(move || {
@@ -234,6 +264,7 @@ impl NeteaseClient {
                     .call();
             });
         }
+        Ok(())
     }
 
     pub fn qr_key(&self) -> Result<String> {
@@ -959,11 +990,8 @@ impl NeteaseClient {
         max_bytes: usize,
         mut on_progress: impl FnMut(u64, u64),
     ) -> Result<Vec<u8>> {
-        let resp = self.agent.get(url).set("User-Agent", WEB_UA).call()?;
-        let total = resp
-            .header("content-length")
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
+        let (resp, total) = self.asset_response(url, max_bytes)?;
+        let total = total.unwrap_or_default();
         let mut reader = resp.into_reader();
         let mut out = Vec::with_capacity((total as usize).min(4 << 20));
         let mut buf = [0u8; 32 * 1024];
@@ -979,6 +1007,21 @@ impl NeteaseClient {
             on_progress(out.len() as u64, total);
         }
         Ok(out)
+    }
+
+    pub(crate) fn asset_response(
+        &self,
+        url: &str,
+        max_bytes: usize,
+    ) -> Result<(ureq::Response, Option<u64>)> {
+        let resp = self.agent.get(url).set("User-Agent", WEB_UA).call()?;
+        let total = resp
+            .header("content-length")
+            .and_then(|s| s.parse::<u64>().ok());
+        if total.is_some_and(|n| n > max_bytes as u64) {
+            return Err("response exceeds max byte limit".into());
+        }
+        Ok((resp, total))
     }
 }
 
@@ -1127,6 +1170,41 @@ fn parse_cookie_text(raw: &str) -> Option<SessionCookies> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A response from a discarded login, a previous account or a logged-out session cannot replace saved credentials.
+    #[test]
+    fn only_accepted_login_can_persist() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("cloudy-auth-{}", fastrand::u64(..)));
+        let dirs = AppDirs::from_root(&root);
+        let mut active = NeteaseClient::new(dirs.clone());
+        let refresh = |client: &NeteaseClient, value: &str| {
+            let response: ureq::Response =
+                format!("HTTP/1.1 200 OK\r\nSet-Cookie: MUSIC_U={value}; Path=/\r\n\r\n")
+                    .parse()
+                    .unwrap();
+            client.capture_set_cookies(&response);
+        };
+        let previous = active.clone();
+        let dismissed = active.pending_login();
+        let current = active.pending_login();
+        refresh(&previous, "first");
+        refresh(&dismissed, "cancelled");
+        assert!(active.accept_login(&current).is_err());
+        let saved = || NeteaseClient::new(dirs.clone()).cookie_header_web();
+        assert_eq!(saved(), "MUSIC_U=first");
+        refresh(&current, "second");
+        assert_eq!(saved(), "MUSIC_U=first");
+        active.accept_login(&current)?;
+        refresh(&dismissed, "late");
+        refresh(&previous, "late");
+        previous.clear_session()?;
+        assert_eq!(saved(), "MUSIC_U=second");
+        active.clear_session()?;
+        refresh(&active, "expired");
+        assert!(!dirs.auth_path().exists());
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
 
     // Cookie parser extracts MUSIC_U and __csrf from full Cookie headers or bare tokens.
     #[test]

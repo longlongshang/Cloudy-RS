@@ -393,6 +393,7 @@ pub struct AppSettings {
     pub lyric_roman: bool,
     pub lyric_scale: f32,
     pub lyric_glow: bool,
+    pub more_words: bool,
     pub effects: AudioEffectsConfig,
     pub local_folders: Vec<PathBuf>,
     pub volume: f32,
@@ -400,6 +401,8 @@ pub struct AppSettings {
     pub desktop_lyrics: bool,
     pub desktop_lyrics_locked: bool,
     pub close_to_tray: bool,
+    pub taskbar_progress: bool,
+    pub automix: bool,
 }
 
 impl Default for AppSettings {
@@ -424,6 +427,7 @@ impl Default for AppSettings {
             lyric_roman: false,
             lyric_scale: 1.0,
             lyric_glow: true,
+            more_words: true,
             effects: AudioEffectsConfig::default(),
             local_folders: Vec::new(),
             volume: 0.5,
@@ -431,6 +435,8 @@ impl Default for AppSettings {
             desktop_lyrics: false,
             desktop_lyrics_locked: false,
             close_to_tray: false,
+            taskbar_progress: true,
+            automix: false,
         }
     }
 }

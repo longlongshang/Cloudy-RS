@@ -710,8 +710,25 @@ pub fn draw_cloud_page(
 
     let mut bx = x + PAGE_PAD;
     bx += draw_pill_button(c, m, pal, bx, y, "▶  播放全部", Action::PlayAllCloud, true)? + 10.0;
+    bx += draw_pill_button(
+        c,
+        m,
+        pal,
+        bx,
+        y,
+        "+ 上传到云盘…",
+        Action::UploadCloudFiles,
+        false,
+    )? + 10.0;
     let _ = draw_pill_button(c, m, pal, bx, y, "刷新", Action::RefreshCloud, false)?;
     y += 50.0;
+
+    if let Some(status) = &m.cloud_upload_status {
+        let sr = rect(x + PAGE_PAD, y - 6.0, inner_w, 34.0);
+        c.pane_color(sr, CORNER_SM, pal.accent.with_alpha(0.14));
+        c.label_color(status, sr.left + 14.0, sr.top + 17.0, 12.5, 600, pal.accent)?;
+        y += 42.0;
+    }
 
     if m.cloud_loading {
         c.label_color(
@@ -956,15 +973,30 @@ pub fn draw_podcast_detail(
         );
         c.pop();
     }
-    let _ = draw_pill_button(
+    let mut pbx = tx;
+    pbx += draw_pill_button(
         c,
         m,
         pal,
-        tx,
+        pbx,
         y + 106.0,
         "▶  播放全部节目",
         Action::PlayAllPodcast,
         true,
+    )? + 10.0;
+    let _ = draw_pill_button(
+        c,
+        m,
+        pal,
+        pbx,
+        y + 106.0,
+        if m.captions_active {
+            "关闭本地字幕"
+        } else {
+            "本地 AI 字幕"
+        },
+        Action::ToggleCaptions,
+        false,
     )?;
     y += 172.0;
 

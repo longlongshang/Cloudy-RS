@@ -1,8 +1,12 @@
 //! Standalone playback for the Rust desktop application.
 pub mod analysis;
+pub mod automix;
+pub mod capture;
 mod decode;
 mod metadata;
 pub use analysis::{AnalysisSnapshot, SPECTRUM_BANDS};
+pub use automix::{MixStyle, TransitionPlan};
+pub use capture::{CaptureSource, LiveCapture};
 pub use metadata::Metadata;
 mod output;
 mod player;
@@ -11,6 +15,8 @@ pub use decode::Track;
 pub use output::Output;
 pub use player::{Player, State};
 mod render;
+pub mod speech;
+pub mod stream;
 pub use cloudy_core::audio::effects::Settings;
 pub use render::Renderer;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

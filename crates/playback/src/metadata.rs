@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn chinese_mp4_tags() -> Result<()> {
         let m = Metadata::read(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/local/testdata/tagged.m4a"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/local/tagged.m4a"),
         )?;
         assert_eq!(m.title, "雨夜");
         assert_eq!(m.album, "测试专辑");

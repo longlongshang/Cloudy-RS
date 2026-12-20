@@ -19,7 +19,7 @@ use windows::{
 struct LyricsOverlayState {
     text: String,
     translation: String,
-    progress: f32,
+    progress: Option<cloudy_core::lyrics::Sweep>,
     accent: u32,
     locked: bool,
 }
@@ -32,8 +32,6 @@ thread_local! {
 pub struct DesktopLyrics {
     hwnd: Option<HWND>,
     registered: bool,
-    last_text: String,
-    last_prog_bucket: i32,
     last_locked: bool,
 }
 
@@ -42,8 +40,6 @@ impl DesktopLyrics {
         Self {
             hwnd: None,
             registered: false,
-            last_text: String::new(),
-            last_prog_bucket: -1,
             last_locked: false,
         }
     }
@@ -75,25 +71,7 @@ impl DesktopLyrics {
         let (text, translation, progress) = if let Some(idx) = m.active_lyric()
             && let Some(line) = m.lyrics.0.get(idx)
         {
-            let at = m.ns();
-            let prog = if line.timed && !line.words.is_empty() {
-                let total_chars: usize = line.words.iter().map(|w| w.text.chars().count()).sum();
-                let mut done = 0.0f32;
-                for w in &line.words {
-                    let len = w.text.chars().count() as f32;
-                    if at >= w.end {
-                        done += len;
-                    } else if at > w.start {
-                        done += len * ((at - w.start) as f32 / (w.end - w.start).max(1) as f32);
-                        break;
-                    } else {
-                        break;
-                    }
-                }
-                (done / total_chars.max(1) as f32).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
+            let prog = line.sweep(m.ns());
             (
                 line.text.clone(),
                 if m.settings.lyric_trans {
@@ -108,18 +86,22 @@ impl DesktopLyrics {
                 .current_track()
                 .map(|t| format!("{} - {}", t.title, t.artist))
                 .unwrap_or_else(|| "Cloudy-RS 桌面歌词".into());
-            (fallback, String::new(), 1.0)
+            (fallback, String::new(), None)
         };
 
-        let bucket = (progress * 100.0).round() as i32;
-        if text != self.last_text || bucket != self.last_prog_bucket {
-            self.last_text.clone_from(&text);
-            self.last_prog_bucket = bucket;
+        let accent = m.palette().accent.rgb;
+        if OVERLAY_STATE.with_borrow(|s| {
+            s.text != text
+                || s.progress != progress
+                || s.translation != translation
+                || s.accent != accent
+                || s.locked != locked
+        }) {
             OVERLAY_STATE.with_borrow_mut(|s| {
                 s.text = text;
                 s.translation = translation;
                 s.progress = progress;
-                s.accent = m.palette().accent.rgb;
+                s.accent = accent;
                 s.locked = locked;
             });
             unsafe {
@@ -233,7 +215,9 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARA
                                 h * 0.38
                             };
                             c.text(&run, tx, ty, 0.36);
-                            let filled = run.width * state.progress.clamp(0.0, 1.0);
+                            let filled = state
+                                .progress
+                                .map_or(run.width, |s| s.width(|i| run.offset(i)));
                             c.clip(rect(
                                 tx - 2.0,
                                 ty - run.height * 0.6,

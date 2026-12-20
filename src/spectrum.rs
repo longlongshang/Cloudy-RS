@@ -33,6 +33,19 @@ pub fn forward(data: &mut [Complex64]) {
     });
 }
 
+/// Compute 512 positive-frequency magnitudes from a 1024-sample mono Hann window.
+pub fn magnitudes_1024(samples: &[f32; 1024], out: &mut [f32; 512]) {
+    let mut fft = [Complex64::default(); 1024];
+    for (i, &s) in samples.iter().enumerate() {
+        let w = 0.5 * (1.0 - (std::f64::consts::TAU * i as f64 / 1023.0).cos());
+        fft[i] = Complex64::new(f64::from(s) * w, 0.0);
+    }
+    forward(&mut fft);
+    for (k, slot) in out.iter_mut().enumerate() {
+        *slot = (fft[k].re * fft[k].re + fft[k].im * fft[k].im).sqrt() as f32;
+    }
+}
+
 /// Compute normalized [0, 1] log-spaced spectrum bars from a 1024-sample mono
 /// window using a Hann window and `cloudy_core::spectrum::forward`.
 pub fn log_spectrum_bars(samples: &[f32; 1024], sample_rate: u32, out: &mut [f32]) {

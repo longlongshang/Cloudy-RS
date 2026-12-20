@@ -31,11 +31,49 @@ impl<T> Queue<T> {
     pub fn items(&self) -> impl ExactSizeIterator<Item = &T> {
         self.order.iter().map(|&id| &self.tracks[id])
     }
+    pub fn tracks(&self) -> &[T] {
+        &self.tracks
+    }
+    pub fn order(&self) -> &[usize] {
+        &self.order
+    }
+    /// Restore a permutation without shuffling it a second time. A session
+    /// predating separate play order stored the sequence directly in tracks.
+    pub fn restore(tracks: Vec<T>, order: Vec<usize>, at: usize, mode: Mode) -> Option<Self> {
+        if at >= tracks.len() {
+            return None;
+        }
+        if order.is_empty() {
+            let mut queue = Self::new(tracks);
+            queue.at = at;
+            queue.set_mode(mode);
+            return Some(queue);
+        }
+        if tracks.len() != order.len() {
+            return None;
+        }
+        let mut seen = vec![false; tracks.len()];
+        for &i in &order {
+            if std::mem::replace(seen.get_mut(i)?, true) {
+                return None;
+            }
+        }
+        Some(Self {
+            tracks,
+            order,
+            at,
+            mode,
+        })
+    }
     pub fn cursor(&self) -> Option<usize> {
         (!self.order.is_empty()).then_some(self.at)
     }
     pub fn current(&self) -> Option<&T> {
         self.order.get(self.at).map(|&id| &self.tracks[id])
+    }
+    pub fn current_mut(&mut self) -> Option<&mut T> {
+        let i = *self.order.get(self.at)?;
+        self.tracks.get_mut(i)
     }
     pub fn mode(&self) -> Mode {
         self.mode
@@ -161,6 +199,21 @@ impl<T: Eq + std::hash::Hash> Queue<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // A restored shuffle traverses the same rows and rejects corrupt permutations.
+    #[test]
+    fn restore_order() {
+        let mut q = Queue::restore(vec![11, 22, 33], vec![1, 2, 0], 1, Mode::Shuffle).unwrap();
+        assert_eq!(q.current(), Some(&33));
+        q.step(true);
+        assert_eq!(q.current(), Some(&22));
+        q.set_mode(Mode::Order);
+        assert_eq!(q.cursor(), Some(1));
+        assert_eq!(q.current(), Some(&22));
+        for order in [vec![0, 0], vec![0], vec![0, 2]] {
+            assert!(Queue::restore(vec![1, 2], order, 0, Mode::Order).is_none());
+        }
+        assert!(Queue::restore(vec![1, 2], vec![0, 1], 2, Mode::Order).is_none());
+    }
     // Moving earlier rows and reusing tracks must leave the playing item selected.
     #[test]
     fn editing_queue() {

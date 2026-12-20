@@ -28,7 +28,9 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn open(path: impl AsRef<Path>, output_rate: u32) -> Result<Self> {
-        let track = Track::open(path)?;
+        Self::from_track(Track::open(path)?, output_rate)
+    }
+    pub(crate) fn from_track(track: Track, output_rate: u32) -> Result<Self> {
         if !(8000..=768000).contains(&output_rate) {
             return Err("unsupported output rate".into());
         }
@@ -74,6 +76,9 @@ impl Renderer {
     }
     /// Set playback speed ratio in [0.5, 2.0].
     pub fn set_speed(&mut self, speed: f64) {
+        if !speed.is_finite() {
+            return;
+        }
         let clamped = speed.clamp(0.5, 2.0);
         if (self.speed - clamped).abs() < 1e-4 {
             return;
@@ -125,13 +130,19 @@ impl Renderer {
         }
         Ok(self.index + lookahead < self.input.len() / 2)
     }
-    /// Returns frames written. A short block signals end of stream.
-    pub fn render(&mut self, output: &mut [[f32; 2]]) -> Result<usize> {
-        let step = if (self.speed - 1.0).abs() < 1e-4 {
+    fn phase_step(&self) -> u64 {
+        if (self.speed - 1.0).abs() < 1e-4 {
             self.track.rate as u64
         } else {
             (self.track.rate as f64 * self.speed).round().max(1.0) as u64
-        };
+        }
+    }
+    pub(crate) fn advance(&self) -> f64 {
+        self.phase_step() as f64 / f64::from(self.track.rate)
+    }
+    /// Returns frames written. A short block signals end of stream.
+    pub fn render(&mut self, output: &mut [[f32; 2]]) -> Result<usize> {
+        let step = self.phase_step();
         let denom = self.rate as u64;
         for (n, frame) in output.iter_mut().enumerate() {
             if !self.fill()? {
@@ -209,7 +220,7 @@ mod tests {
     #[test]
     fn converted_duration_and_seek() -> Result<()> {
         let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/player/testdata/seek.flac");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/player/seek.flac");
         let mut src = Track::open(&path)?;
         let mut block = vec![];
         let mut total = 0u64;
@@ -244,7 +255,7 @@ mod tests {
         assert!(replay_gain_linear(12.0, 0.9) <= 0.99 / 0.9 + 1e-4);
 
         let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/player/testdata/seek.flac");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/player/seek.flac");
         let mut r = Renderer::open(&path, 48000)?;
         r.set_speed(2.0);
         r.set_fade_in(64);

@@ -15,6 +15,8 @@ use std::sync::{
 pub(crate) struct Frame {
     pub generation: u64,
     pub stereo: [f32; 2],
+    /// Source-time advance in device-frame units at the instant of rendering.
+    pub advance: f64,
 }
 
 #[derive(Default)]
@@ -32,11 +34,11 @@ impl Clock {
             self.gain.store(v.clamp(0., 1.).to_bits(), Relaxed);
         }
     }
-    pub fn elapsed(&self) -> u64 {
+    pub fn elapsed(&self) -> f64 {
         if self.audible.load(Acquire) == self.generation.load(Acquire) {
-            self.played.load(Relaxed)
+            f64::from_bits(self.played.load(Relaxed))
         } else {
-            0
+            0.
         }
     }
 }
@@ -45,7 +47,7 @@ pub struct Output {
     frames: Consumer<Frame>,
     clock: Arc<Clock>,
     generation: u64,
-    played: u64,
+    played: f64,
 }
 impl Output {
     pub(crate) fn pair(rate: u32) -> (Producer<Frame>, Self) {
@@ -58,7 +60,7 @@ impl Output {
                 frames,
                 clock,
                 generation: 0,
-                played: 0,
+                played: 0.,
             },
         )
     }
@@ -75,7 +77,7 @@ impl Output {
         let generation = self.clock.generation.load(Acquire);
         if self.generation != generation {
             self.generation = generation;
-            self.played = 0;
+            self.played = 0.;
         }
         if self.clock.paused.load(Acquire) {
             return 0;
@@ -108,6 +110,7 @@ impl Output {
                     out[0] = T::from_sample(l);
                     out[1] = T::from_sample(r);
                 }
+                self.played += f.advance;
                 written += 1;
                 break;
             }
@@ -115,8 +118,7 @@ impl Output {
                 break;
             }
         }
-        self.played += written as u64;
-        self.clock.played.store(self.played, Relaxed);
+        self.clock.played.store(self.played.to_bits(), Relaxed);
         self.clock.audible.store(generation, Release);
         written
     }
@@ -204,6 +206,7 @@ mod tests {
         assert!(
             tx.push(Frame {
                 generation: 0,
+                advance: 2.,
                 stereo: [1., 1.]
             })
             .is_ok()
@@ -215,6 +218,7 @@ mod tests {
         assert!(
             tx.push(Frame {
                 generation: 1,
+                advance: 1.,
                 stereo: [-0.5, 0.25]
             })
             .is_ok()
@@ -223,6 +227,26 @@ mod tests {
         assert_eq!(out.write(&mut data, 4), 1);
         assert_eq!(data, [-0.25, 0.125, 0., 0., 0., 0., 0., 0.]);
         assert_eq!(out.write(&mut data, 2), 0);
-        assert_eq!(clock.elapsed(), 1);
+        assert_eq!(clock.elapsed(), 1.);
+    }
+
+    // A speed change takes effect at its first rendered frame, preserving the timing of buffered audio.
+    #[test]
+    fn buffered_speed_transition() {
+        let (mut tx, mut out) = Output::pair(48000);
+        for advance in [1., 1., 2., 0.5] {
+            assert!(
+                tx.push(Frame {
+                    generation: 0,
+                    stereo: [0.; 2],
+                    advance
+                })
+                .is_ok()
+            );
+        }
+        out.write(&mut [0f32; 4], 2);
+        assert_eq!(out.clock.elapsed(), 2.);
+        out.write(&mut [0f32; 4], 2);
+        assert_eq!(out.clock.elapsed(), 4.5);
     }
 }

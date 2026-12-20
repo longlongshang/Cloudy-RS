@@ -223,6 +223,7 @@ fn draw_top_strip(c: &mut Canvas, m: &mut Model, w: f32) -> Result<()> {
                 m.settings.backdrop != BackdropStyle::Silk,
             ),
         );
+        tools.insert(5, (Action::ToggleCaptions, "字幕", m.captions_active));
     }
 
     let min_x = seg_x + seg_w + 14.0;
@@ -501,7 +502,7 @@ pub fn draw_transport_icon(
     color: u32,
 ) -> Result<()> {
     match action {
-        Action::Mode => match m.queue_mode {
+        Action::Mode => match m.queue.mode() {
             Mode::Order => {
                 for dy in [-5.0, 0.0, 5.0] {
                     c.stroke_colored(
@@ -575,21 +576,8 @@ pub fn draw_transport_icon(
 }
 
 fn highlight_width(layout: &Text, line: &Line, at: i64) -> f32 {
-    if !line.timed {
-        return layout.width;
-    }
-    let mut offset = 0;
-    for word in &line.words {
-        let next = offset + word.text.encode_utf16().count();
-        if at < word.end {
-            let t = ((at - word.start) as f64 / (word.end - word.start).max(1) as f64)
-                .clamp(0.0, 1.0) as f32;
-            let left = layout.offset(offset);
-            return left + (layout.offset(next) - left) * t;
-        }
-        offset = next;
-    }
-    layout.width
+    line.sweep(at)
+        .map_or(layout.width, |s| s.width(|i| layout.offset(i)))
 }
 
 fn draw_apple_lyrics(c: &mut Canvas, m: &mut Model, lx: f32, h: f32, scale: f32) -> Result<()> {
@@ -954,7 +942,7 @@ fn draw_np_queue(c: &mut Canvas, m: &mut Model, w: f32, h: f32) -> Result<()> {
     let x = (w - q_w) * 0.5;
     let header_y = 84.0;
     c.label_color(
-        &format!("播放队列（{} 首）", m.queue_tracks.len()),
+        &format!("播放队列（{} 首）", m.queue.order().len()),
         x,
         header_y + 16.0,
         20.0,
@@ -983,17 +971,23 @@ fn draw_np_queue(c: &mut Canvas, m: &mut Model, w: f32, h: f32) -> Result<()> {
 
     let list_top = header_y + 48.0;
     let list_h = (h - list_top - 24.0).max(100.0);
-    c.clip(rect(x, list_top, q_w, list_h));
-    let row_h = 54.0;
-    for (i, tr) in m.queue_tracks.clone().iter().enumerate() {
+    let clip = rect(x, list_top, q_w, list_h);
+    let first = m.hits.zones.len();
+    c.clip(clip);
+    let row_h = 54.;
+    m.scroll_y = m
+        .scroll_y
+        .clamp(0., (row_h * m.queue.order().len() as f32 - list_h).max(0.));
+    let start = (m.scroll_y / row_h).floor() as usize;
+    for (i, tr) in m.queue.items().enumerate().skip(start) {
         let ry = list_top + i as f32 * row_h - m.scroll_y;
-        if ry + row_h < list_top || ry > list_top + list_h {
-            continue;
+        if ry > list_top + list_h {
+            break;
         }
         let rr = rect(x, ry, q_w, row_h - 4.0);
         let action = Action::PlayQueueIndex(i);
         m.hits.push(rr, action);
-        let playing = i == m.queue_index;
+        let playing = Some(i) == m.queue.cursor();
         if playing {
             c.pane(rr, CORNER_MD, WHITE, 0.16);
         } else if is_active(m, action) {
@@ -1029,6 +1023,9 @@ fn draw_np_queue(c: &mut Canvas, m: &mut Model, w: f32, h: f32) -> Result<()> {
             Color::rgba(WHITE, 0.56),
         )?;
 
+        if playing {
+            continue;
+        }
         let rem_r = rect(rr.right - 36.0, ry + 11.0, 28.0, 28.0);
         m.hits.push(rem_r, Action::RemoveQueueIndex(i));
         if is_active(m, Action::RemoveQueueIndex(i)) {
@@ -1043,6 +1040,7 @@ fn draw_np_queue(c: &mut Canvas, m: &mut Model, w: f32, h: f32) -> Result<()> {
             Color::rgba(WHITE, 0.65),
         )?;
     }
+    m.hits.clip_since(first, clip);
     c.pop();
     Ok(())
 }

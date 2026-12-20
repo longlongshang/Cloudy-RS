@@ -1,120 +1,35 @@
-# Every push to main and every pull request is checked on Windows, where the
-# app runs: the code is gofmt'd, go vet finds nothing, and the tests pass.
-# internal/app, most of the suite's time, runs in shards side by side. The
-# code is also built and vetted, tests included, for macOS and Linux, which
-# would show in a release otherwise. The "test" job is the result of all the
-# others.
-name: Test
+name: Test Windows
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/rust-core]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A push to a pull request ends the run of what it replaces. Each commit on
-# main keeps its own.
-concurrency:
-  group: test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
-
-defaults:
-  run:
-    shell: bash
-
 jobs:
-  check:
+  test:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
-      # Windows runners check out with CRLF line endings, which gofmt would
-      # report in every file.
-      - name: Keep LF line endings
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          go-version-file: go.mod
-      - name: gofmt
-        run: |
-          out=$(gofmt -l .)
-          if [ -n "$out" ]; then
-            echo "Run gofmt -w on:"
-            echo "$out"
-            exit 1
-          fi
-      - name: go vet
-        run: go vet ./internal/... ./scripts/...
-      - name: Build and check the Rust core
+          components: rustfmt, clippy
+      - name: Check both renderers
+        shell: bash
         run: |
           cargo fmt --all --check
-          cargo clippy --workspace --locked --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
-          cargo build --release --locked -p cloudy-playback -p cloudy-desktop
-          target/release/cloudy-playback.exe --check internal/player/testdata/{seek.flac,seek.mp3,sine.m4a,sine-alac.m4a,vbr.mp3}
-          cargo build --release --locked --lib
-      - name: Compare the Rust and Go implementations
+          cargo test -p cloudy-desktop --features soft-renderer --locked
+      - name: Verify the standalone source package and portable binaries
         shell: pwsh
-        run: |
-          $dll = (Resolve-Path -LiteralPath 'target/release/cloudy_core.dll').Path
-          go test -count=1 -ldflags "-X 'netease-music-mygo/internal/rustcore.linkedLibrary=$dll'" ./internal/rustcore ./internal/lyrics ./internal/player ./internal/automix
-      - name: go test, but for internal/app
-        run: go test $(go list ./internal/... ./scripts/... | grep -v '/internal/app$')
-
-  app:
-    name: app ${{ matrix.shard }}
-    runs-on: windows-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
-    steps:
-      - name: Keep LF line endings
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+        run: ./scripts/verify-standalone.ps1
+      - uses: actions/upload-artifact@v4
         with:
-          go-version-file: go.mod
-      - name: go test internal/app
-        run: go run ./scripts/testshard -n ${{ strategy.job-total }} -i ${{ matrix.shard }} -times
-
-  # Built on Linux for them both: neither needs cgo.
-  platforms:
-    name: build ${{ matrix.os }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [linux, darwin]
-    env:
-      CGO_ENABLED: 0
-      GOOS: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - name: go build amd64
-        run: GOARCH=amd64 go build ./...
-      - name: go build arm64
-        run: GOARCH=arm64 go build ./...
-      - name: go vet
-        run: GOARCH=amd64 go vet ./internal/... ./scripts/...
-
-  test:
-    needs: [check, app, platforms]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: All of it passed
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "$RESULTS"
-          for result in $RESULTS; do test "$result" = success; done
+          name: cloudy-rs-windows
+          path: build/verified/*.*
+          if-no-files-found: error

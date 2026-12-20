@@ -557,7 +557,7 @@ fn draw_search_page(
     )?;
     c.pop();
 
-    draw_pill_button(
+    let sw = draw_pill_button(
         c,
         m,
         pal,
@@ -566,6 +566,16 @@ fn draw_search_page(
         "搜索",
         Action::SubmitSearch,
         true,
+    )?;
+    let _ = draw_pill_button(
+        c,
+        m,
+        pal,
+        input_r.right + 12.0 + sw + 10.0,
+        y + 2.0,
+        "听歌识曲",
+        Action::OpenModal(Modal::Recognize),
+        false,
     )?;
     y += 56.0;
 

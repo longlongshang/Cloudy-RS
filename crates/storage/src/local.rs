@@ -186,7 +186,7 @@ mod tests {
     // Scanning the repository's local testdata reads Chinese MP4 tags and filters by artist.
     #[test]
     fn scans_repo_testdata() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/local/testdata");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/local");
         let mut lib = LocalLibrary::default();
         lib.scan(&[dir]);
         assert!(!lib.tracks.is_empty());

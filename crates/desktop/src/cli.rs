@@ -4,12 +4,12 @@ use cloudy_netease::{
     Album, AlbumProfile, Artist, ArtistProfile, CloudDrive, Comment, CommentIp, CommentUser,
     CommentsPage, Podcast, Profile, Track,
 };
-use cloudy_playback::Result;
+use cloudy_playback::{Player, Result};
 use cloudy_storage::{
     AppDirs,
     download::{DownloadItem, DownloadStatus},
     session::SavedTrack,
-    settings::{Appearance, BackdropStyle, MotionLevel},
+    settings::{AppSettings, Appearance, BackdropStyle, MotionLevel},
 };
 use std::{path::PathBuf, time::Duration};
 
@@ -25,6 +25,21 @@ pub struct LaunchOptions {
 }
 
 impl LaunchOptions {
+    pub fn open_player(&self, dirs: &AppDirs) -> Result<(Player, bool)> {
+        if self.capture.is_some() || self.isolated {
+            return Ok((Player::offline(48000)?.0, true));
+        }
+        let device = AppSettings::load(dirs).audio_device;
+        let preferred = (!device.is_empty()).then_some(device.as_str());
+        match Player::open_device(preferred) {
+            Ok(player) => Ok((player, false)),
+            Err(error) => {
+                eprintln!("Cloudy-RS: audio device unavailable ({error}), starting offline");
+                Ok((Player::offline(48000)?.0, true))
+            }
+        }
+    }
+
     pub fn parse() -> Result<Self> {
         let mut files = vec![];
         let mut args = std::env::args_os().skip(1);
@@ -366,9 +381,6 @@ pub fn apply_page_arg(m: &mut Model, page: &str) {
             m.now_playing = false;
             m.np_progress = 0.0;
             m.page = Page::Local;
-            let dir =
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../internal/local/testdata");
-            m.local_lib.scan(&[dir]);
         }
         "settings" => {
             m.now_playing = false;
@@ -382,6 +394,10 @@ pub fn apply_page_arg(m: &mut Model, page: &str) {
             m.page = Page::Local;
             m.modal = Modal::Settings(SettingsTab::Playback);
         }
+        "settings-lyrics" => {
+            m.modal = Modal::Settings(SettingsTab::Playback);
+            m.modal_scroll_y = f32::MAX;
+        }
         "effects" => {
             m.now_playing = false;
             m.np_progress = 0.0;
@@ -394,6 +410,24 @@ pub fn apply_page_arg(m: &mut Model, page: &str) {
             if let Ok(mat) = cloudy_netease::NeteaseClient::qr_matrix("cloudy-rs-demo-preview") {
                 m.qr_matrix = Some(mat);
             }
+        }
+        "recognize" => {
+            m.now_playing = false;
+            m.np_progress = 0.0;
+            m.page = Page::Search;
+            m.modal = Modal::Recognize;
+            m.recognize_active = true;
+            m.recognize_level = 0.62;
+            m.recognize_status = "识别到 2 首候选歌曲".into();
+            m.recognize_results = demo_tracks()
+                .into_iter()
+                .take(2)
+                .enumerate()
+                .map(|(i, track)| cloudy_netease::RecognizedSong {
+                    track,
+                    start: Some(Duration::from_secs(42 + i as u64 * 12)),
+                })
+                .collect();
         }
         _ => {}
     }
